@@ -1,0 +1,39 @@
+name = "learn-mcp-step-16"
+main = "src/index.ts"
+compatibility_date = "2026-11-28"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "learn-mcp-auth"
+database_id = "4d7aa92f-2ae7-42d4-9471-1c4cda51202d"
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "b6b049fbe0584307a78fd1a0ba291c0d"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "USER_STATE"
+class_name = "UserState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserState"]
+
+[[queues.producers]]
+queue = "order-imports"
+binding = "ORDER_IMPORTS"
+
+[[queues.producers]]
+queue = "order-events"
+binding = "ORDER_EVENTS"
+
+[[workflows]]
+name = "sales-report-16"
+binding = "SALES_REPORT"
+class_name = "SalesReportWorkflow"
+
+# HMAC_SECRET is set via: wrangler secret put HMAC_SECRET
