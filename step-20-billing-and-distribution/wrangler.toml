@@ -1,0 +1,51 @@
+name = "learn-mcp-step-20"
+main = "src/index.ts"
+compatibility_date = "2026-11-28"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "learn-mcp-auth"
+database_id = "4d7aa92f-2ae7-42d4-9471-1c4cda51202d"
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "b6b049fbe0584307a78fd1a0ba291c0d"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "USER_STATE"
+class_name = "UserState"
+
+[[durable_objects.bindings]]
+name = "COMPANY_USAGE"
+class_name = "CompanyUsage"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserState"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["CompanyUsage"]
+
+[[queues.producers]]
+queue = "order-imports"
+binding = "ORDER_IMPORTS"
+
+[[queues.producers]]
+queue = "order-events"
+binding = "ORDER_EVENTS"
+
+[[workflows]]
+name = "sales-report-20"
+binding = "SALES_REPORT"
+class_name = "SalesReportWorkflow"
+
+# Secrets (never committed):
+# wrangler secret put NEON_URL
+# wrangler secret put HMAC_SECRET
+# wrangler secret put STRIPE_SECRET_KEY     (sk_test_... in test mode)
+# wrangler secret put STRIPE_WEBHOOK_SECRET (whsec_... from Stripe dashboard)

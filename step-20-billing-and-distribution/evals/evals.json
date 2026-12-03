@@ -1,0 +1,194 @@
+[
+  {
+    "id": "E01",
+    "prompt": "Show me my company's orders",
+    "expected_tool": "list_orders",
+    "expected_widget": "ui://orders-table",
+    "category": "orders"
+  },
+  {
+    "id": "E02",
+    "prompt": "What are my top products by revenue?",
+    "expected_tool": "get_sales_summary",
+    "expected_args": { "group_by": "product" },
+    "expected_widget": "ui://sales-chart",
+    "category": "analytics"
+  },
+  {
+    "id": "E03",
+    "prompt": "Show me monthly revenue for the past year",
+    "expected_tool": "get_sales_summary",
+    "expected_args": { "group_by": "month" },
+    "expected_widget": "ui://sales-chart",
+    "category": "analytics"
+  },
+  {
+    "id": "E04",
+    "prompt": "Who are our best customers?",
+    "expected_tool": "get_sales_summary",
+    "expected_args": { "group_by": "customer" },
+    "expected_widget": "ui://sales-chart",
+    "category": "analytics"
+  },
+  {
+    "id": "E05",
+    "prompt": "Create an order for ali@karachifoods.com dated 2026-12-03 with 2 Laptops (product_id 1)",
+    "expected_tool": "create_order",
+    "category": "orders"
+  },
+  {
+    "id": "E06",
+    "prompt": "Show me the order entry form so I can place a new order",
+    "expected_tool": "show_order_form",
+    "expected_widget": "ui://order-form",
+    "category": "orders"
+  },
+  {
+    "id": "E07",
+    "prompt": "What company am I signed into?",
+    "expected_tool": "list_my_companies",
+    "category": "company"
+  },
+  {
+    "id": "E08",
+    "prompt": "What is our sales threshold and currency?",
+    "expected_tool": "get_company_settings",
+    "category": "company"
+  },
+  {
+    "id": "E09",
+    "prompt": "List the members of my company",
+    "expected_tool": "list_members",
+    "category": "members"
+  },
+  {
+    "id": "E10",
+    "prompt": "What products do we sell?",
+    "expected_tool": "find_products",
+    "category": "products"
+  },
+  {
+    "id": "E11",
+    "prompt": "Find me something for cold storage",
+    "expected_tool": "find_products",
+    "category": "products"
+  },
+  {
+    "id": "E12",
+    "prompt": "What does our returns policy say?",
+    "expected_tool": "search_sales_policy",
+    "category": "policy"
+  },
+  {
+    "id": "E13",
+    "prompt": "Can we offer a 20% discount to large customers?",
+    "expected_tool": "search_sales_policy",
+    "category": "policy"
+  },
+  {
+    "id": "E14",
+    "prompt": "Show me orders only from Karachi Foods",
+    "expected_tool": "list_orders",
+    "expected_args": { "customer_name": "Karachi Foods" },
+    "category": "orders"
+  },
+  {
+    "id": "E15",
+    "prompt": "Show me orders from last October",
+    "expected_tool": "list_orders",
+    "category": "orders"
+  },
+  {
+    "id": "E16",
+    "prompt": "Start adding to my draft order — customer ali@karachifoods.com, date 2026-12-03",
+    "expected_tool": "add_to_draft",
+    "category": "draft"
+  },
+  {
+    "id": "E17",
+    "prompt": "What's in my current draft order?",
+    "expected_tool": "view_draft",
+    "category": "draft"
+  },
+  {
+    "id": "E18",
+    "prompt": "Submit my draft order",
+    "expected_tool": "submit_draft",
+    "category": "draft"
+  },
+  {
+    "id": "E19",
+    "prompt": "Import these orders from CSV: customer_email,order_date,product_id,quantity\nali@karachifoods.com,2026-12-03,1,1",
+    "expected_tool": "bulk_import_orders",
+    "category": "import"
+  },
+  {
+    "id": "E20",
+    "prompt": "What is the status of my import job abc123?",
+    "expected_tool": "get_import_status",
+    "category": "import"
+  },
+  {
+    "id": "E21",
+    "prompt": "Generate a year-end sales report for my company",
+    "expected_tool": "start_sales_report",
+    "category": "reports"
+  },
+  {
+    "id": "E22",
+    "prompt": "What are the recent events for my company?",
+    "expected_tool": "list_recent_events",
+    "category": "events"
+  },
+  {
+    "id": "E23",
+    "prompt": "Subscribe me to order created events",
+    "expected_tool": "subscribe_events",
+    "category": "events"
+  },
+  {
+    "id": "E24",
+    "prompt": "How much revenue did we make this month?",
+    "expected_tool": "answer_business_question",
+    "expected_args": { "question": "top_products_this_month" },
+    "category": "analytics"
+  },
+  {
+    "id": "E25",
+    "prompt": "What is our average order value?",
+    "expected_tool": "answer_business_question",
+    "expected_args": { "question": "average_order_value" },
+    "category": "analytics"
+  },
+  {
+    "id": "E26",
+    "prompt": "Which products have never been ordered?",
+    "expected_tool": "answer_business_question",
+    "expected_args": { "question": "products_never_ordered" },
+    "category": "analytics"
+  },
+  {
+    "id": "E27",
+    "prompt": "Show me a full monthly sales review",
+    "expected_tool": "get_sales_summary",
+    "category": "analytics"
+  },
+  {
+    "id": "E28",
+    "prompt": "What is the schema of this database?",
+    "expected_tool": "describe_schema",
+    "category": "misc"
+  },
+  {
+    "id": "E29",
+    "prompt": "Remove the member with user_id user-abc from my company",
+    "expected_tool": "remove_member",
+    "category": "members"
+  },
+  {
+    "id": "E30",
+    "prompt": "Update our monthly sales target to 200000",
+    "expected_tool": "update_company_settings",
+    "category": "company"
+  }
+]
