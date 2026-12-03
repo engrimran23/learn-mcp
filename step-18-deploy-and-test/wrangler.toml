@@ -1,0 +1,118 @@
+name = "learn-mcp-step-18"
+main = "src/index.ts"
+compatibility_date = "2026-11-28"
+compatibility_flags = ["nodejs_compat"]
+
+# ── Shared bindings (dev / default) ───────────────────────────────────────────
+
+[[d1_databases]]
+binding = "DB"
+database_name = "learn-mcp-auth"
+database_id = "4d7aa92f-2ae7-42d4-9471-1c4cda51202d"
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "b6b049fbe0584307a78fd1a0ba291c0d"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "USER_STATE"
+class_name = "UserState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserState"]
+
+[[queues.producers]]
+queue = "order-imports"
+binding = "ORDER_IMPORTS"
+
+[[queues.producers]]
+queue = "order-events"
+binding = "ORDER_EVENTS"
+
+[[workflows]]
+name = "sales-report-18"
+binding = "SALES_REPORT"
+class_name = "SalesReportWorkflow"
+
+# Secrets (never committed): NEON_URL, HMAC_SECRET
+# Set per environment: wrangler secret put NEON_URL --env staging
+
+# ── Staging environment ────────────────────────────────────────────────────────
+# Shares the same Cloudflare D1 and Hyperdrive as dev (single account).
+# In a full production setup, staging would have its own D1 database ID
+# and a separate Neon branch with its own Hyperdrive config.
+# Secrets: wrangler secret put NEON_URL --env staging
+#          wrangler secret put HMAC_SECRET --env staging
+
+[env.staging]
+name = "learn-mcp-step-18-staging"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "learn-mcp-auth"
+database_id = "4d7aa92f-2ae7-42d4-9471-1c4cda51202d"
+
+[[env.staging.hyperdrive]]
+binding = "HYPERDRIVE"
+id = "b6b049fbe0584307a78fd1a0ba291c0d"
+
+[env.staging.ai]
+binding = "AI"
+
+[[env.staging.durable_objects.bindings]]
+name = "USER_STATE"
+class_name = "UserState"
+
+[[env.staging.queues.producers]]
+queue = "order-imports"
+binding = "ORDER_IMPORTS"
+
+[[env.staging.queues.producers]]
+queue = "order-events"
+binding = "ORDER_EVENTS"
+
+[[env.staging.workflows]]
+name = "sales-report-18-staging"
+binding = "SALES_REPORT"
+class_name = "SalesReportWorkflow"
+
+# ── Production environment ─────────────────────────────────────────────────────
+# In production: separate D1 database, separate Neon branch, separate Hyperdrive.
+# Secrets: wrangler secret put NEON_URL --env production
+#          wrangler secret put HMAC_SECRET --env production
+
+[env.production]
+name = "learn-mcp-step-18-production"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "learn-mcp-auth"
+database_id = "4d7aa92f-2ae7-42d4-9471-1c4cda51202d"
+
+[[env.production.hyperdrive]]
+binding = "HYPERDRIVE"
+id = "b6b049fbe0584307a78fd1a0ba291c0d"
+
+[env.production.ai]
+binding = "AI"
+
+[[env.production.durable_objects.bindings]]
+name = "USER_STATE"
+class_name = "UserState"
+
+[[env.production.queues.producers]]
+queue = "order-imports"
+binding = "ORDER_IMPORTS"
+
+[[env.production.queues.producers]]
+queue = "order-events"
+binding = "ORDER_EVENTS"
+
+[[env.production.workflows]]
+name = "sales-report-18-production"
+binding = "SALES_REPORT"
+class_name = "SalesReportWorkflow"
