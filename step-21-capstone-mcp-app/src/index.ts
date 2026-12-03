@@ -1,0 +1,631 @@
+// Stockroom Inventory — Capstone MCP App (Step 21)
+// AI-native inventory and purchasing for small distributors and retailers.
+// Core: tools, auth, RLS, widgets, security, pricing.
+// Extra 1: Durable Objects (draft purchase orders per user).
+// Extra 2: Queues (bulk supplier price-list import, non-blocking).
+
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { z } from "zod";
+import postgres from "postgres";
+import {
+  migrate, getUserByEmail, createUser, createTenant, createToken,
+  getToken, getUserById, getTenantById, getTenantMembers,
+  removeMember, createAuthCode, consumeAuthCode,
+} from "./db.js";
+import {
+  hashPassword, verifyPassword, generateId, generateToken,
+  getAuthMetadata, loginPage, signupPage,
+} from "./auth.js";
+import { TenantContext, userObjectName } from "./tenant.js";
+export { UserState } from "./user-state.js";
+export { CompanyUsage } from "./company-usage.js";
+import { inventoryDashboardHtml, stockTableHtml, poCardHtml } from "./widgets.js";
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+interface Env {
+  DB: D1Database;
+  HYPERDRIVE: { connectionString: string };
+  NEON_URL: string;
+  AI: Ai;
+  USER_STATE: DurableObjectNamespace;
+  COMPANY_USAGE: DurableObjectNamespace;
+  PRICE_IMPORTS: Queue;
+  HMAC_SECRET: string;
+  STRIPE_SECRET_KEY: string;
+  STRIPE_WEBHOOK_SECRET: string;
+}
+
+interface PriceImportMessage {
+  importId: string;
+  batchIndex: number;
+  rows: string[][];
+  orgId: string;
+  userId: string;
+  supplierId: number | null;
+}
+
+const PLANS = {
+  free: { name: "Free", monthly_calls: 100, monthly_price_usd: 0 },
+  pro:  { name: "Pro",  monthly_calls: 1000, monthly_price_usd: 29 },
+  team: { name: "Team", monthly_calls: 10000, monthly_price_usd: 99 },
+} as const;
+type PlanName = keyof typeof PLANS;
+
+function injectData(html: string, data: unknown): string {
+  return html.replace("</body>", `<script>window.__MCP_DATA__=${JSON.stringify(data)};</script></body>`);
+}
+
+// ── Security helpers ──────────────────────────────────────────────────────────
+
+function auditLog(ctx: TenantContext, tool: string, result: "ok" | "denied" | "error", detail?: string) {
+  console.log(JSON.stringify({ ts: new Date().toISOString(), event: "tool_call", org: ctx.orgId, user: ctx.userId, role: ctx.role, tool, result, ...(detail ? { detail } : {}) }));
+}
+
+async function signState(secret: string, payload: Record<string, unknown>): Promise<string> {
+  const data = JSON.stringify({ ...payload, exp: Date.now() + 300_000 });
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+  const sigHex = [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, "0")).join("");
+  return btoa(JSON.stringify({ data, sig: sigHex }));
+}
+
+async function verifyState(secret: string, token: string, expected: Record<string, unknown>): Promise<void> {
+  let parsed: { data: string; sig: string };
+  try { parsed = JSON.parse(atob(token)); } catch { throw new Error("Invalid confirmation token."); }
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const sigBytes = new Uint8Array((parsed.sig.match(/../g) ?? []).map((h: string) => parseInt(h, 16)));
+  const valid = await crypto.subtle.verify("HMAC", key, sigBytes, new TextEncoder().encode(parsed.data));
+  if (!valid) throw new Error("Confirmation token is invalid or was tampered with.");
+  const payload = JSON.parse(parsed.data) as Record<string, unknown>;
+  if (typeof payload.exp === "number" && payload.exp < Date.now()) throw new Error("Confirmation expired — please start the action again.");
+  for (const [k, v] of Object.entries(expected)) {
+    if (payload[k] !== v) throw new Error("Confirmation does not match this request.");
+  }
+}
+
+// ── DO helpers ────────────────────────────────────────────────────────────────
+
+function getUserState(env: Env, ctx: TenantContext): DurableObjectStub {
+  return env.USER_STATE.get(env.USER_STATE.idFromName(userObjectName(ctx)));
+}
+
+async function callUserState(stub: DurableObjectStub, body: object): Promise<any> {
+  const res = await stub.fetch("https://user-state/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return res.json();
+}
+
+async function checkRateLimit(stub: DurableObjectStub): Promise<void> {
+  const result = await callUserState(stub, { action: "checkRateLimit" });
+  if (!result.ok) throw new Error(result.message);
+}
+
+function getCompanyUsage(env: Env, orgId: string): DurableObjectStub {
+  return env.COMPANY_USAGE.get(env.COMPANY_USAGE.idFromName(`org:${orgId}`));
+}
+
+async function callCompanyUsage(stub: DurableObjectStub, action: string): Promise<any> {
+  const res = await stub.fetch("https://company-usage/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+  return res.json();
+}
+
+// ── Neon helpers ──────────────────────────────────────────────────────────────
+
+async function forTenant<T>(sql: postgres.Sql, tenantId: string, fn: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
+  return sql.begin(async (tx) => {
+    await tx`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
+    return fn(tx);
+  });
+}
+
+async function getCompanyPlan(sql: postgres.Sql, orgId: string): Promise<PlanName> {
+  const rows = await sql.begin(async (tx) => {
+    await tx`SELECT set_config('app.tenant_id', ${orgId}, true)`;
+    return tx`SELECT plan_name FROM company_plans WHERE org_id = ${orgId}`;
+  });
+  return (rows[0]?.plan_name as PlanName) ?? "free";
+}
+
+async function ensureSeedData(tx: postgres.TransactionSql, orgId: string) {
+  const [row] = await tx`SELECT COUNT(*)::int AS count FROM inv_products WHERE org_id = ${orgId}`;
+  if (row.count > 0) return;
+  const [sup1] = await tx`INSERT INTO inv_suppliers (org_id, name, email, terms) VALUES (${orgId}, 'Al-Fatah Electronics', 'orders@alfatah.pk', 'Net 30') RETURNING id`;
+  const [sup2] = await tx`INSERT INTO inv_suppliers (org_id, name, email, terms) VALUES (${orgId}, 'Metro Office Supplies', 'sales@metro.pk', 'Net 15') RETURNING id`;
+  await tx`INSERT INTO inv_products (org_id, name, sku, unit, unit_cost, reorder_level, supplier_id) VALUES
+    (${orgId}, 'Printer Paper A4', 'PPR-A4-500', 'ream', 850, 20, ${sup2.id}),
+    (${orgId}, 'USB Flash Drive 32GB', 'USB-32G', 'unit', 1200, 10, ${sup1.id}),
+    (${orgId}, 'HDMI Cable 1.5m', 'HDMI-1.5', 'unit', 350, 15, ${sup1.id}),
+    (${orgId}, 'Ballpoint Pen Box', 'PEN-BOX', 'box', 250, 5, ${sup2.id}),
+    (${orgId}, 'Stapler Heavy Duty', 'STP-HD', 'unit', 1500, 3, ${sup2.id})`;
+  const products = await tx`SELECT id FROM inv_products WHERE org_id = ${orgId} ORDER BY id`;
+  const qtys = [45, 23, 8, 12, 2];
+  for (let i = 0; i < products.length; i++) {
+    await tx`INSERT INTO inv_stock_movements (org_id, product_id, quantity, movement_type, reference) VALUES (${orgId}, ${products[i].id}, ${qtys[i]}, 'receive', 'opening-stock')`;
+  }
+}
+
+// ── Auth ──────────────────────────────────────────────────────────────────────
+
+async function resolveTenant(request: Request, env: Env): Promise<TenantContext | null> {
+  const auth = request.headers.get("Authorization") ?? "";
+  if (!auth.startsWith("Bearer ")) return null;
+  const tokenId = auth.slice(7);
+  const token = await getToken(env.DB, tokenId);
+  if (!token || token.expires_at < Date.now()) return null;
+  const user = await getUserById(env.DB, token.user_id);
+  if (!user || user.tenant_id !== token.tenant_id || user.role === "removed") return null;
+  const tenant = await getTenantById(env.DB, token.tenant_id);
+  if (!tenant) return null;
+  return { orgId: user.tenant_id, userId: user.id, role: user.role as "member" | "admin", email: user.email, tier: (tenant.tier ?? "shared") as "shared" | "enterprise" };
+}
+
+// ── MCP server ────────────────────────────────────────────────────────────────
+
+function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
+  const server = new McpServer({ name: "stockroom-inventory", version: "1.0.0" });
+  const userState = getUserState(env, ctx);
+  const connStr = env.HYPERDRIVE?.connectionString ?? env.NEON_URL;
+  const sql = postgres(connStr, { max: 1, fetch_types: false });
+
+  // ── Dashboard (Core: screens in chat) ─────────────────────────────────────
+
+  server.tool("get_inventory_dashboard",
+    "Show a visual KPI dashboard: total SKUs, low-stock items, total stock value and open purchase orders. Use this when the user asks 'how is our stock?', 'show inventory overview', 'dashboard' or 'what do we have?'.",
+    {},
+    { readOnlyHint: true },
+    async () => {
+      const data = await forTenant(sql, ctx.orgId, async (tx) => {
+        await ensureSeedData(tx, ctx.orgId);
+        const [summary] = await tx`SELECT COUNT(*)::int AS total_skus, SUM(CASE WHEN current_stock <= reorder_level THEN 1 ELSE 0 END)::int AS low_stock_count, COALESCE(SUM(stock_value), 0)::numeric AS total_value FROM inv_stock_levels WHERE org_id = ${ctx.orgId}`;
+        const [pos] = await tx`SELECT COUNT(*)::int AS open_pos FROM inv_purchase_orders WHERE org_id = ${ctx.orgId} AND status NOT IN ('received','cancelled')`;
+        return { total_skus: Number(summary.total_skus), low_stock_count: Number(summary.low_stock_count), total_value: Number(summary.total_value), open_pos: Number(pos.open_pos), currency: "PKR" };
+      });
+      return {
+        content: [
+          { type: "text" as const, text: `Inventory: ${data.total_skus} SKUs, ${data.low_stock_count} low-stock, PKR ${data.total_value.toLocaleString()} total value, ${data.open_pos} open POs.` },
+          { type: "resource" as const, resource: { uri: "ui://inventory-dashboard", mimeType: "text/html", text: injectData(inventoryDashboardHtml as string, data) } },
+        ],
+        structuredContent: data,
+      };
+    }
+  );
+
+  // ── Stock levels (Core: screens in chat) ───────────────────────────────────
+
+  server.tool("get_stock_levels",
+    "Show a table of all products with current stock quantity, reorder level and status (OK or Low). Use this when the user wants to browse inventory, check what is running low, or see all stock.",
+    { show_low_only: z.boolean().default(false).describe("Show only products at or below reorder level") },
+    { readOnlyHint: true },
+    async ({ show_low_only }) => {
+      const products = await forTenant(sql, ctx.orgId, async (tx) => {
+        await ensureSeedData(tx, ctx.orgId);
+        return show_low_only
+          ? tx`SELECT id, name, sku, unit, unit_cost::numeric, reorder_level, current_stock::int, stock_value::numeric, supplier_name FROM inv_stock_levels WHERE org_id = ${ctx.orgId} AND current_stock <= reorder_level ORDER BY current_stock ASC`
+          : tx`SELECT id, name, sku, unit, unit_cost::numeric, reorder_level, current_stock::int, stock_value::numeric, supplier_name FROM inv_stock_levels WHERE org_id = ${ctx.orgId} ORDER BY name`;
+      });
+      const result = { products };
+      return {
+        content: [
+          { type: "text" as const, text: `${products.length} products${show_low_only ? " at or below reorder level" : ""}.` },
+          { type: "resource" as const, resource: { uri: "ui://stock-table", mimeType: "text/html", text: injectData(stockTableHtml as string, result) } },
+        ],
+        structuredContent: result,
+      };
+    }
+  );
+
+  // ── Stock movement (Core: business data) ──────────────────────────────────
+
+  server.tool("add_stock_movement",
+    "Record a stock quantity change: receive goods in, record consumption/use, or make a manual adjustment. Use when stock arrives, is used, or the count needs correcting.",
+    {
+      product_id: z.number().int().positive().describe("Product ID from get_stock_levels"),
+      quantity: z.number().int().describe("Units to add (positive) or remove (negative)"),
+      movement_type: z.enum(["receive", "use", "adjustment"]),
+      reference: z.string().max(200).optional().describe("PO number, invoice number or note"),
+    },
+    { readOnlyHint: false },
+    async ({ product_id, quantity, movement_type, reference }) => {
+      await checkRateLimit(userState);
+      const result = await forTenant(sql, ctx.orgId, async (tx) => {
+        const [product] = await tx`SELECT id, name FROM inv_products WHERE id = ${product_id} AND org_id = ${ctx.orgId}`;
+        if (!product) throw new Error("Product not found.");
+        await tx`INSERT INTO inv_stock_movements (org_id, product_id, quantity, movement_type, reference) VALUES (${ctx.orgId}, ${product_id}, ${quantity}, ${movement_type}, ${reference ?? null})`;
+        const [lvl] = await tx`SELECT current_stock::int FROM inv_stock_levels WHERE id = ${product_id} AND org_id = ${ctx.orgId}`;
+        return { product_name: product.name, quantity, movement_type, new_stock: Number(lvl?.current_stock ?? 0) };
+      });
+      auditLog(ctx, "add_stock_movement", "ok", `product_id=${product_id} qty=${quantity} type=${movement_type}`);
+      return { content: [{ type: "text" as const, text: `${movement_type}: ${quantity > 0 ? "+" : ""}${quantity} ${result.product_name}. New stock: ${result.new_stock}.` }], structuredContent: result };
+    }
+  );
+
+  // ── Suppliers (Core: business data) ───────────────────────────────────────
+
+  server.tool("list_suppliers",
+    "List all suppliers with contact details and payment terms.",
+    {},
+    { readOnlyHint: true },
+    async () => {
+      const suppliers = await forTenant(sql, ctx.orgId, async (tx) => {
+        await ensureSeedData(tx, ctx.orgId);
+        return tx`SELECT id, name, email, phone, terms FROM inv_suppliers WHERE org_id = ${ctx.orgId} ORDER BY name`;
+      });
+      return { content: [{ type: "text" as const, text: JSON.stringify(suppliers, null, 2) }], structuredContent: { suppliers } };
+    }
+  );
+
+  // ── Purchase orders (Core: business data + screens) ────────────────────────
+
+  server.tool("list_purchase_orders",
+    "List purchase orders filtered by status. Use when the user wants to see what was ordered, what is in transit, or what has been received.",
+    { status: z.enum(["draft","sent","received","cancelled","all"]).default("all") },
+    { readOnlyHint: true },
+    async ({ status }) => {
+      const orders = await forTenant(sql, ctx.orgId, async (tx) => {
+        return status === "all"
+          ? tx`SELECT po.id, s.name AS supplier_name, po.status, po.created_at::text, po.expected_delivery::text FROM inv_purchase_orders po JOIN inv_suppliers s ON s.id = po.supplier_id WHERE po.org_id = ${ctx.orgId} ORDER BY po.created_at DESC LIMIT 20`
+          : tx`SELECT po.id, s.name AS supplier_name, po.status, po.created_at::text, po.expected_delivery::text FROM inv_purchase_orders po JOIN inv_suppliers s ON s.id = po.supplier_id WHERE po.org_id = ${ctx.orgId} AND po.status = ${status} ORDER BY po.created_at DESC LIMIT 20`;
+      });
+      return { content: [{ type: "text" as const, text: JSON.stringify(orders, null, 2) }], structuredContent: { orders } };
+    }
+  );
+
+  server.tool("get_purchase_order",
+    "Show one purchase order with its line items as a visual card widget. Use when the user asks to see PO details.",
+    { po_id: z.number().int().positive() },
+    { readOnlyHint: true },
+    async ({ po_id }) => {
+      const data = await forTenant(sql, ctx.orgId, async (tx) => {
+        const [po] = await tx`SELECT po.id, s.name AS supplier_name, po.status, po.created_at::text, po.expected_delivery::text, po.notes FROM inv_purchase_orders po JOIN inv_suppliers s ON s.id = po.supplier_id WHERE po.id = ${po_id} AND po.org_id = ${ctx.orgId}`;
+        if (!po) throw new Error("Purchase order not found.");
+        const items = await tx`SELECT p.name AS product_name, i.qty_ordered, i.unit_cost::numeric, i.qty_received FROM inv_po_items i JOIN inv_products p ON p.id = i.product_id WHERE i.po_id = ${po_id}`;
+        return { ...po, items };
+      });
+      return {
+        content: [
+          { type: "text" as const, text: `PO #${data.id} — ${data.supplier_name} — ${data.status}` },
+          { type: "resource" as const, resource: { uri: "ui://po-card", mimeType: "text/html", text: injectData(poCardHtml as string, data) } },
+        ],
+        structuredContent: data,
+      };
+    }
+  );
+
+  server.tool("create_purchase_order",
+    "Create a purchase order for a supplier with one or more line items. For building a PO over multiple messages, use add_to_draft_po instead.",
+    {
+      supplier_id: z.number().int().positive(),
+      expected_delivery: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      notes: z.string().max(500).optional(),
+      items: z.array(z.object({ product_id: z.number().int().positive(), qty_ordered: z.number().int().min(1), unit_cost: z.number().positive() })).min(1),
+    },
+    { readOnlyHint: false },
+    async ({ supplier_id, expected_delivery, notes, items }) => {
+      await checkRateLimit(userState);
+      const result = await forTenant(sql, ctx.orgId, async (tx) => {
+        const [supplier] = await tx`SELECT id FROM inv_suppliers WHERE id = ${supplier_id} AND org_id = ${ctx.orgId}`;
+        if (!supplier) throw new Error("Supplier not found.");
+        const [po] = await tx`INSERT INTO inv_purchase_orders (org_id, supplier_id, status, notes, expected_delivery) VALUES (${ctx.orgId}, ${supplier_id}, 'draft', ${notes ?? null}, ${expected_delivery ?? null}) RETURNING id`;
+        for (const item of items) {
+          await tx`INSERT INTO inv_po_items (po_id, product_id, qty_ordered, unit_cost) VALUES (${po.id}, ${item.product_id}, ${item.qty_ordered}, ${item.unit_cost})`;
+        }
+        const total = items.reduce((s, i) => s + i.qty_ordered * i.unit_cost, 0);
+        return { po_id: po.id, item_count: items.length, total };
+      });
+      auditLog(ctx, "create_purchase_order", "ok", `po_id=${result.po_id}`);
+      return { content: [{ type: "text" as const, text: `PO #${result.po_id} created with ${result.item_count} items. Total: PKR ${result.total.toLocaleString()}.` }], structuredContent: result };
+    }
+  );
+
+  server.tool("update_po_status",
+    "Update a purchase order status. When marking received, stock is automatically updated. Cancellation requires HMAC-signed confirmation (call once to get the token, then again to confirm).",
+    {
+      po_id: z.number().int().positive(),
+      status: z.enum(["sent","received","cancelled"]),
+      confirm_po_id: z.number().int().positive().optional(),
+      request_state: z.string().optional(),
+    },
+    { readOnlyHint: false },
+    async ({ po_id, status, confirm_po_id, request_state }) => {
+      await checkRateLimit(userState);
+      if (status === "cancelled") {
+        if (!confirm_po_id || !request_state) {
+          const state = await signState(env.HMAC_SECRET, { tool: "cancel_po", po_id, orgId: ctx.orgId, userId: ctx.userId });
+          return {
+            content: [{ type: "text" as const, text: `⚠️ This will cancel PO #${po_id}. Call update_po_status again with confirm_po_id: ${po_id} and the request_state token to confirm.` }],
+            structuredContent: { input_required: true, po_id, request_state: state },
+          };
+        }
+        if (confirm_po_id !== po_id) throw new Error("confirm_po_id must match po_id.");
+        await verifyState(env.HMAC_SECRET, request_state!, { tool: "cancel_po", po_id, orgId: ctx.orgId, userId: ctx.userId });
+      }
+
+      await forTenant(sql, ctx.orgId, async (tx) => {
+        const [po] = await tx`SELECT id FROM inv_purchase_orders WHERE id = ${po_id} AND org_id = ${ctx.orgId}`;
+        if (!po) throw new Error("Purchase order not found.");
+        await tx`UPDATE inv_purchase_orders SET status = ${status} WHERE id = ${po_id} AND org_id = ${ctx.orgId}`;
+        if (status === "received") {
+          const items = await tx`SELECT product_id, qty_ordered FROM inv_po_items WHERE po_id = ${po_id}`;
+          for (const item of items) {
+            await tx`INSERT INTO inv_stock_movements (org_id, product_id, quantity, movement_type, reference) VALUES (${ctx.orgId}, ${item.product_id}, ${item.qty_ordered}, 'receive', ${'PO-' + po_id})`;
+            await tx`UPDATE inv_po_items SET qty_received = qty_ordered WHERE po_id = ${po_id} AND product_id = ${item.product_id}`;
+          }
+        }
+      });
+      auditLog(ctx, "update_po_status", "ok", `po_id=${po_id} status=${status}`);
+      return { content: [{ type: "text" as const, text: `PO #${po_id} is now ${status}.${status === "received" ? " Stock updated." : ""}` }], structuredContent: { po_id, status } };
+    }
+  );
+
+  // ── Extra 1: Draft PO via Durable Object ──────────────────────────────────
+
+  server.tool("add_to_draft_po",
+    "Add an item to your draft purchase order. Set the supplier and delivery date first, then add products one at a time. Submit when done. Extra: uses a Durable Object so the draft persists across messages.",
+    {
+      supplier_id: z.number().int().positive().optional().describe("Set supplier once"),
+      expected_delivery: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      product_id: z.number().int().positive().optional(),
+      qty: z.number().int().min(1).optional().default(1),
+    },
+    { readOnlyHint: false },
+    async ({ supplier_id, expected_delivery, product_id, qty }) => {
+      await checkRateLimit(userState);
+      const item = product_id != null ? { product_id, quantity: qty ?? 1 } : undefined;
+      const result = await callUserState(userState, { action: "addToDraft", customer_email: supplier_id ? String(supplier_id) : undefined, order_date: expected_delivery, item });
+      return { content: [{ type: "text" as const, text: `Draft PO updated.\n${JSON.stringify(result.draft, null, 2)}` }], structuredContent: { draft: result.draft } };
+    }
+  );
+
+  server.tool("view_draft_po", "Show the current draft purchase order.", {}, { readOnlyHint: true }, async () => {
+    const result = await callUserState(userState, { action: "viewDraft" });
+    if (!result.draft) return { content: [{ type: "text" as const, text: "No draft PO. Use add_to_draft_po to start one." }], structuredContent: { draft: null } };
+    return { content: [{ type: "text" as const, text: JSON.stringify(result.draft, null, 2) }], structuredContent: { draft: result.draft } };
+  });
+
+  server.tool("clear_draft_po", "Discard the current draft purchase order without submitting.", {}, { readOnlyHint: false }, async () => {
+    await checkRateLimit(userState);
+    await callUserState(userState, { action: "clearDraft" });
+    return { content: [{ type: "text" as const, text: "Draft PO cleared." }], structuredContent: { cleared: true } };
+  });
+
+  server.tool("submit_draft_po",
+    "Submit the current draft purchase order as a real PO.",
+    { notes: z.string().max(500).optional() },
+    { readOnlyHint: false },
+    async ({ notes }) => {
+      await checkRateLimit(userState);
+      const { draft } = await callUserState(userState, { action: "submitDraft" });
+      if (!draft || !draft.items || draft.items.length === 0) throw new Error("Draft PO is empty. Use add_to_draft_po to add items first.");
+      const supplierId = draft.customer_email ? parseInt(draft.customer_email) : null;
+      if (!supplierId) throw new Error("No supplier set. Use add_to_draft_po with supplier_id.");
+      const result = await forTenant(sql, ctx.orgId, async (tx) => {
+        const [supplier] = await tx`SELECT id FROM inv_suppliers WHERE id = ${supplierId} AND org_id = ${ctx.orgId}`;
+        if (!supplier) throw new Error("Supplier not found.");
+        const [po] = await tx`INSERT INTO inv_purchase_orders (org_id, supplier_id, status, notes, expected_delivery) VALUES (${ctx.orgId}, ${supplierId}, 'draft', ${notes ?? null}, ${draft.order_date ?? null}) RETURNING id`;
+        for (const item of draft.items) {
+          await tx`INSERT INTO inv_po_items (po_id, product_id, qty_ordered, unit_cost) VALUES (${po.id}, ${item.product_id}, ${item.quantity}, 0)`;
+        }
+        return { po_id: po.id, item_count: draft.items.length };
+      });
+      auditLog(ctx, "submit_draft_po", "ok", `po_id=${result.po_id}`);
+      return { content: [{ type: "text" as const, text: `PO #${result.po_id} created from draft with ${result.item_count} items.` }], structuredContent: result };
+    }
+  );
+
+  // ── Extra 2: Bulk price import via Queue ───────────────────────────────────
+
+  server.tool("import_price_list",
+    "Import a supplier price list from CSV in the background. CSV header must be: sku,unit_cost. Returns import ID immediately — check progress with get_import_status. Extra: uses Cloudflare Queues so a large import never blocks a tool call.",
+    {
+      csv: z.string().max(100_000).describe("CSV text with header: sku,unit_cost"),
+      supplier_id: z.number().int().positive().optional().describe("Link updated products to this supplier"),
+    },
+    { readOnlyHint: false },
+    async ({ csv, supplier_id }) => {
+      await checkRateLimit(userState);
+      const lines = csv.split("\n").map(l => l.trim()).filter(l => l.length > 0);
+      if (lines.length < 2) throw new Error("CSV must have a header and at least one data row.");
+      if (!lines[0].toLowerCase().includes("sku") || !lines[0].toLowerCase().includes("unit_cost")) {
+        throw new Error("CSV header must be: sku,unit_cost");
+      }
+      const dataRows = lines.slice(1);
+      if (dataRows.length > 500) throw new Error("Maximum 500 rows per import.");
+      const importId = generateId();
+      await forTenant(sql, ctx.orgId, async (tx) => {
+        await tx`INSERT INTO inv_price_imports (id, org_id, status, total_rows) VALUES (${importId}, ${ctx.orgId}, 'pending', ${dataRows.length})`;
+      });
+      const BATCH_SIZE = 50;
+      const parsed = dataRows.map(row => row.split(",").map(c => c.trim()));
+      for (let i = 0; i < parsed.length; i += BATCH_SIZE) {
+        const msg: PriceImportMessage = { importId, batchIndex: Math.floor(i / BATCH_SIZE), rows: parsed.slice(i, i + BATCH_SIZE), orgId: ctx.orgId, userId: ctx.userId, supplierId: supplier_id ?? null };
+        await env.PRICE_IMPORTS.send(msg);
+      }
+      auditLog(ctx, "import_price_list", "ok", `import_id=${importId} rows=${dataRows.length}`);
+      return { content: [{ type: "text" as const, text: `Import started. ID: ${importId}. Rows: ${dataRows.length}. Use get_import_status to check progress.` }], structuredContent: { import_id: importId, total_rows: dataRows.length } };
+    }
+  );
+
+  server.tool("get_import_status",
+    "Check the status of a price list import job.",
+    { import_id: z.string() },
+    { readOnlyHint: true },
+    async ({ import_id }) => {
+      const result = await forTenant(sql, ctx.orgId, async (tx) => {
+        const [imp] = await tx`SELECT id, status, total_rows, done_rows, failed_rows, created_at, finished_at FROM inv_price_imports WHERE id = ${import_id} AND org_id = ${ctx.orgId}`;
+        if (!imp) throw new Error("Import not found.");
+        const errors = await tx`SELECT row_number, reason FROM inv_price_import_errors WHERE import_id = ${import_id} LIMIT 10`;
+        return { ...imp, errors };
+      });
+      return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: result };
+    }
+  );
+
+  // ── Company / billing ──────────────────────────────────────────────────────
+
+  server.tool("list_my_companies", "Show which company you are signed into and your role.", {}, { readOnlyHint: true }, async () => {
+    const tenant = await getTenantById(env.DB, ctx.orgId);
+    return { content: [{ type: "text" as const, text: JSON.stringify([{ org_id: ctx.orgId, name: tenant?.name ?? ctx.orgId, role: ctx.role }], null, 2) }], structuredContent: { org_id: ctx.orgId, name: tenant?.name, role: ctx.role } };
+  });
+
+  server.tool("list_members", "List active members of this company.", {}, { readOnlyHint: true }, async () => {
+    const members = await getTenantMembers(env.DB, ctx.orgId);
+    return { content: [{ type: "text" as const, text: JSON.stringify(members.map(m => ({ id: m.id, email: m.email, role: m.role })), null, 2) }], structuredContent: { members } };
+  });
+
+  server.tool("get_my_plan",
+    "Show this company's billing plan and monthly tool-call usage.",
+    {}, { readOnlyHint: true },
+    async () => {
+      const plan_name = await getCompanyPlan(sql, ctx.orgId);
+      const plan = PLANS[plan_name];
+      const stub = getCompanyUsage(env, ctx.orgId);
+      const usage = await callCompanyUsage(stub, "get");
+      const result = { plan: plan.name, used_this_month: usage.count, monthly_limit: plan.monthly_calls, remaining: Math.max(0, plan.monthly_calls - usage.count), price_usd: plan.monthly_price_usd };
+      return { content: [{ type: "text" as const, text: `Plan: ${plan.name} | ${usage.count}/${plan.monthly_calls} calls used this month | $${plan.monthly_price_usd}/month` }], structuredContent: result };
+    }
+  );
+
+  return server;
+}
+
+// ── Worker fetch handler ───────────────────────────────────────────────────────
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const baseUrl = `${url.protocol}//${url.host}`;
+    try { await migrate(env.DB); } catch { /* already migrated */ }
+
+    if (url.pathname === "/.well-known/oauth-authorization-server") return Response.json(getAuthMetadata(baseUrl), { headers: { "Access-Control-Allow-Origin": "*" } });
+    if (request.method === "OPTIONS") return new Response(null, { headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, MCP-Protocol-Version" } });
+
+    if (url.pathname === "/auth/register" && request.method === "POST") {
+      let body: Record<string, unknown> = {};
+      try { body = await request.json() as Record<string, unknown>; } catch { /* empty */ }
+      return Response.json({ client_id: generateId(), client_secret: generateToken(), redirect_uris: (body.redirect_uris as string[]) ?? [], grant_types: ["authorization_code"], response_types: ["code"], token_endpoint_auth_method: "client_secret_post", client_name: body.client_name ?? "MCP Client" }, { headers: { "Access-Control-Allow-Origin": "*" } });
+    }
+
+    if (url.pathname === "/auth/signup" && request.method === "GET") return new Response(signupPage(baseUrl, Object.fromEntries(url.searchParams)), { headers: { "Content-Type": "text/html" } });
+    if (url.pathname === "/auth/signup" && request.method === "POST") {
+      const form = await request.formData();
+      const email = form.get("email") as string;
+      const password = form.get("password") as string;
+      const company = form.get("company") as string;
+      if (await getUserByEmail(env.DB, email)) return new Response("Email already registered.", { status: 400 });
+      const tenantId = generateId(); const userId = generateId();
+      await createTenant(env.DB, tenantId, company);
+      await createUser(env.DB, { id: userId, email, password_hash: await hashPassword(password), tenant_id: tenantId, role: "admin" });
+      return new Response(loginPage(baseUrl, Object.fromEntries(url.searchParams)), { headers: { "Content-Type": "text/html" } });
+    }
+
+    if (url.pathname === "/auth/authorize" && request.method === "GET") return new Response(loginPage(baseUrl, Object.fromEntries(url.searchParams)), { headers: { "Content-Type": "text/html" } });
+    if (url.pathname === "/auth/authorize" && request.method === "POST") {
+      const form = await request.formData();
+      const email = form.get("email") as string;
+      const password = form.get("password") as string;
+      const redirectUri = url.searchParams.get("redirect_uri") ?? "";
+      const state = url.searchParams.get("state") ?? "";
+      const user = await getUserByEmail(env.DB, email);
+      if (!user || user.role === "removed" || !(await verifyPassword(password, user.password_hash))) return new Response("Invalid email or password.", { status: 401 });
+      const code = generateToken();
+      await createAuthCode(env.DB, code, user.id, user.tenant_id);
+      const redirect = new URL(redirectUri);
+      redirect.searchParams.set("code", code); if (state) redirect.searchParams.set("state", state);
+      return Response.redirect(redirect.toString(), 302);
+    }
+
+    if (url.pathname === "/auth/token" && request.method === "POST") {
+      const body = await request.formData().catch(() => null);
+      const code = body?.get("code") as string;
+      if (!code) return Response.json({ error: "invalid_request" }, { status: 400 });
+      const result = await consumeAuthCode(env.DB, code);
+      if (!result) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      const tokenId = generateToken();
+      await createToken(env.DB, { id: tokenId, user_id: result.userId, tenant_id: result.tenantId, expires_at: Date.now() + 86400000 });
+      return Response.json({ access_token: tokenId, token_type: "Bearer", expires_in: 86400 });
+    }
+
+    if (url.pathname === "/ui/inventory-dashboard") {
+      const data = url.searchParams.get("data");
+      const html = data ? injectData(inventoryDashboardHtml as string, JSON.parse(decodeURIComponent(data))) : inventoryDashboardHtml as string;
+      return new Response(html, { headers: { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" } });
+    }
+    if (url.pathname === "/ui/stock-table") {
+      const data = url.searchParams.get("data");
+      const html = data ? injectData(stockTableHtml as string, JSON.parse(decodeURIComponent(data))) : stockTableHtml as string;
+      return new Response(html, { headers: { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" } });
+    }
+    if (url.pathname === "/ui/po-card") {
+      const data = url.searchParams.get("data");
+      const html = data ? injectData(poCardHtml as string, JSON.parse(decodeURIComponent(data))) : poCardHtml as string;
+      return new Response(html, { headers: { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" } });
+    }
+
+    if (url.pathname === "/mcp") {
+      const tenantCtx = await resolveTenant(request, env);
+      if (!tenantCtx) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "Content-Type": "application/json", "WWW-Authenticate": `Bearer realm="${baseUrl}"`, "Link": `<${baseUrl}/.well-known/oauth-authorization-server>; rel="oauth-authorization-server"`, "Access-Control-Allow-Origin": "*" } });
+      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      const server = buildMcpServer(env, tenantCtx);
+      await server.connect(transport);
+      const response = await transport.handleRequest(request);
+      const newHeaders = new Headers(response.headers);
+      newHeaders.set("Access-Control-Allow-Origin", "*");
+      return new Response(response.body, { status: response.status, headers: newHeaders });
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
+
+  // ── Queue consumer: price-imports (Extra 2: Queues) ───────────────────────
+  async queue(batch: MessageBatch<PriceImportMessage>, env: Env): Promise<void> {
+    const connStr = env.HYPERDRIVE?.connectionString ?? env.NEON_URL;
+    const sql = postgres(connStr, { max: 1, fetch_types: false });
+
+    for (const msg of batch.messages) {
+      const { importId, batchIndex, rows, orgId, userId, supplierId } = msg.body;
+      try {
+        // Authority at run-time: re-verify user is still active
+        const user = await getUserById(env.DB, userId);
+        if (!user || user.tenant_id !== orgId || user.role === "removed") {
+          await sql.begin(async (tx) => {
+            await tx`SELECT set_config('app.tenant_id', ${orgId}, true)`;
+            await tx`UPDATE inv_price_imports SET status = 'refused', finished_at = NOW() WHERE id = ${importId}`;
+          });
+          msg.ack(); continue;
+        }
+
+        let doneCount = 0;
+        const rowErrors: { rowNumber: number; reason: string }[] = [];
+
+        await sql.begin(async (tx) => {
+          await tx`SELECT set_config('app.tenant_id', ${orgId}, true)`;
+          for (let i = 0; i < rows.length; i++) {
+            const globalRowNum = batchIndex * 50 + i + 2;
+            const [sku, unit_cost_str] = rows[i];
+            if (!sku || !unit_cost_str) { rowErrors.push({ rowNumber: globalRowNum, reason: "Missing sku or unit_cost" }); continue; }
+            const unit_cost = parseFloat(unit_cost_str);
+            if (isNaN(unit_cost) || unit_cost <= 0) { rowErrors.push({ rowNumber: globalRowNum, reason: `Invalid unit_cost: ${unit_cost_str}` }); continue; }
+            try {
+              const updated = await tx`UPDATE inv_products SET unit_cost = ${unit_cost}${supplierId ? tx`, supplier_id = ${supplierId}` : tx``} WHERE sku = ${sku} AND org_id = ${orgId} RETURNING id`;
+              if (updated.length === 0) { rowErrors.push({ rowNumber: globalRowNum, reason: `SKU not found: ${sku}` }); continue; }
+              doneCount++;
+            } catch (e: any) { rowErrors.push({ rowNumber: globalRowNum, reason: e?.message ?? "Error" }); }
+          }
+          await tx`UPDATE inv_price_imports SET done_rows = done_rows + ${doneCount}, failed_rows = failed_rows + ${rowErrors.length} WHERE id = ${importId}`;
+          for (const e of rowErrors) {
+            await tx`INSERT INTO inv_price_import_errors (import_id, row_number, reason) VALUES (${importId}, ${e.rowNumber}, ${e.reason})`;
+          }
+          const [current] = await tx`SELECT total_rows, done_rows, failed_rows FROM inv_price_imports WHERE id = ${importId}`;
+          if ((Number(current.done_rows) + Number(current.failed_rows)) >= Number(current.total_rows)) {
+            await tx`UPDATE inv_price_imports SET status = 'done', finished_at = NOW() WHERE id = ${importId}`;
+          }
+        });
+        msg.ack();
+      } catch (err: any) {
+        console.error(`Price import ${importId} batch ${batchIndex}: ${err?.message}`);
+        msg.retry();
+      }
+    }
+  },
+};

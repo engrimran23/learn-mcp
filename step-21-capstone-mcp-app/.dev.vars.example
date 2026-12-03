@@ -1,0 +1,5 @@
+# Copy this file to .dev.vars and fill in real values.
+# .dev.vars is git-ignored and must never be committed.
+
+# Neon Postgres connection string
+NEON_URL=postgresql://username:password@host/dbname
