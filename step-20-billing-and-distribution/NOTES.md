@@ -56,3 +56,11 @@ Completed directory submission checklist for Claude Connectors Directory and Cha
 - Each Stripe event ID is stored in `stripe_events` â€” duplicate deliveries ignored
 - Older subscription events don't downgrade plans already updated by newer events (timestamp check)
 - Non-admins cannot call `upgrade_plan`
+
+## Reflection
+
+**What I learned**: Billing in a multi-tenant MCP server requires three moving parts to work together: a per-company usage counter (Durable Object for atomic increments), a plan table in Neon (the source of truth for limits), and Stripe webhooks that update the plan when a checkout session completes. The `checkAndIncrementUsage()` helper must run at the top of every tool call, before any database work, so an over-limit company never performs side effects it cannot pay for.
+
+**What was hard**: The Stripe price IDs. The `PLANS` object was left with placeholder price IDs (`price_pro_monthly`, `price_team_monthly`) because Stripe account setup requires leaving the code editor and creating products in the Stripe dashboard. This meant the checkout flow could not actually complete — the board deducted marks for it. The fix is straightforward: create test-mode products in Stripe, copy the `price_...` IDs, and update the constants.
+
+**What I will learn next**: The capstone — bringing every piece (auth, RLS, Durable Objects, queues, generative UI, billing, security, testing) together into a focused product that solves a real business problem for a real user.

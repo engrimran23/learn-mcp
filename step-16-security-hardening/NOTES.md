@@ -49,3 +49,11 @@ Applied to `list_recent_events`.
 ## Threat model
 
 See `SECURITY.md` for the full threat model: assets, attackers, risks R1â€“R7, fixes and tests.
+
+## Reflection
+
+**What I learned**: HMAC-signed confirmation tokens are the right pattern for destructive actions in a conversational interface because the model can be manipulated into calling a tool it shouldn't. The token binds the action, the target, the company and the user at signing time — so a token from Company A cannot be replayed to remove a member of Company B, and an expired token from 10 minutes ago cannot confirm an action today.
+
+**What was hard**: The threat model exercise. Writing out each risk (R1–R7) and its mitigation forced me to think about which defences are independent (RLS + application code = defence in depth) and which are the same mechanism at different levels. Prompt injection (R1) was the hardest to reason about because the attack surface is the model's context, not a network request.
+
+**What I will learn next**: Testing — writing tests that actually call tool handlers and verify that tenant isolation holds, rather than tests that only cover helper functions.

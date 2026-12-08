@@ -53,3 +53,11 @@ npx wrangler deploy
 
 - Connected to claude.ai with OAuth sign-in âœ…
 - Connected to ChatGPT with OAuth sign-in âœ…
+
+## Reflection
+
+**What I learned**: Semantic search with pgvector is a three-step pipeline: embed the query with the same model used to embed the documents, run a cosine similarity search with an HNSW index, then filter by a threshold before returning results. The abstain threshold (0.65) is the most important design decision — returning low-confidence results erodes trust faster than saying "I don't know."
+
+**What was hard**: The HNSW index on `policy_passages.embedding` does not automatically inherit the RLS policy on the table. The similarity search returns candidate rows first, then RLS filters them — so the index is built on all rows and RLS filters after. This is correct but it means the index cannot be partitioned per tenant, which is a scalability limit at very high tenant counts.
+
+**What I will learn next**: Generative UI — returning HTML widgets in tool results so users see a rendered table or chart instead of raw JSON in the chat.

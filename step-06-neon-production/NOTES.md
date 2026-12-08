@@ -51,3 +51,11 @@ npx wrangler deploy
 
 - Connected to claude.ai with OAuth sign-in ✅
 - Connected to ChatGPT with OAuth sign-in ✅
+
+## Reflection
+
+**What I learned**: Row-level security is the right place for tenant isolation because it works even if application code has a bug. `FORCE ROW LEVEL SECURITY` means even a superuser is blocked unless the policy passes � the database is the last line of defence, not just a soft check. The `forTenant()` helper sets `app.tenant_id` with `is_local=true` so the setting expires at the end of the transaction and can never leak to a pooled connection serving the next request.
+
+**What was hard**: The join tables. `order_items` has no `org_id` column because it is keyed by `order_id`. Writing the RLS policy as `order_id IN (SELECT id FROM orders WHERE org_id = current_setting(...))` was the right answer but required understanding that RLS policies can reference other tables.
+
+**What I will learn next**: How to structure a full multi-tenant module so tenant context flows cleanly from the HTTP request all the way into every tool handler without passing it as a function parameter everywhere.

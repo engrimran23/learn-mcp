@@ -53,3 +53,11 @@ npx wrangler deploy
 
 - Connected to claude.ai with OAuth sign-in âœ…
 - Connected to ChatGPT with OAuth sign-in âœ…
+
+## Reflection
+
+**What I learned**: Returning HTML inside a tool result is not the same as rendering it as an MCP App. The correct pattern for a rendered widget requires `@modelcontextprotocol/ext-apps`: register a `ui://` resource URI, then set `_meta.ui.resourceUri` on the tool result so the client knows to render that resource in-frame. Returning HTML as an embedded resource without this link means the client sees raw HTML text — no client draws it. This was flagged by the board as a gap.
+
+**What was hard**: The esbuild pipeline for React widgets. React must be loaded from CDN (not bundled) because Workers have a 1 MB compressed size limit, and bundling React alone exceeds that for multiple widgets. Getting `external: ['react', 'react-dom']` and the CDN shim right took iteration.
+
+**What I will learn next**: Skills over MCP — serving workflow instructions as a resource the client fetches and approves, so the model follows a company's sales process without that process being baked into tool descriptions.

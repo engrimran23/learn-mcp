@@ -64,3 +64,11 @@ npx wrangler deploy
 
 **Trigger the rate limit:**
 - Call any write tool more than 20 times in a minute â€” you'll see: "Rate limit exceeded (20 write-tool calls per minute). Try again in X seconds."
+
+## Reflection
+
+**What I learned**: Durable Objects solve the problem of "where does state go between requests?" in a stateless Worker. The DO's naming convention (`org:<orgId>:user:<userId>`) is the isolation mechanism — two users with the same ID in different companies get different DO instances because the name includes the orgId. The alarm-based cleanup pattern (reset to 24 hours on every write, fire-and-clear on expiry) is a clean way to expire draft state without a cron job.
+
+**What was hard**: The rate limiter. Storing the call count and window start in DO storage is correct, but the first version reset the window on every call instead of only when the window expired. Getting the "has the window rolled over?" check right required thinking carefully about the wall-clock time, not just incrementing a counter.
+
+**What I will learn next**: Cloudflare Queues — for bulk operations (like CSV imports) that would timeout if run synchronously inside a tool call.

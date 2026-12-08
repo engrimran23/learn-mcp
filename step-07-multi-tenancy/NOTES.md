@@ -55,3 +55,11 @@ npx wrangler deploy
 
 - Connected to claude.ai with OAuth sign-in âœ…
 - Connected to ChatGPT with OAuth sign-in âœ…
+
+## Reflection
+
+**What I learned**: The tenant context must be resolved from the token on every request, not cached between requests. Reading the user's role from D1 on every call means that when an admin removes a member, that member's very next tool call is refused — there is no window where a removed user can still act. This "authority at request time" pattern appears repeatedly in later steps (queues, workflows, tasks).
+
+**What was hard**: Deciding what belongs in `TenantContext` vs what to pass as a tool argument. The rule I settled on: anything that identifies the caller (orgId, userId, role) comes from the token and never from tool input. A user should never be able to pass their own orgId and get another company's data.
+
+**What I will learn next**: pgvector semantic search — because full-text search on exact keywords misses what a sales manager actually asks ("products that are good for offices" vs "find products with tag=office").

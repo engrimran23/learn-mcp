@@ -43,3 +43,11 @@ of the Worker â€” memory would be lost between requests.
 
 - Connected to claude.ai as a custom connector âœ…
 - Connected to ChatGPT as a custom MCP server âœ…
+
+## Reflection
+
+**What I learned**: Tool annotations (`readOnlyHint`, `destructiveHint`) are not enforced by the protocol — they are hints that the client uses to show confirmation dialogs or to group tools in its UI. Writing the right annotations is part of designing a good tool, not just labelling it after the fact. I also learned that Workers KV is the right choice over `Map` or module-level variables because every Cloudflare Worker request may run on a different machine.
+
+**What was hard**: Deciding what belongs in a tool name vs its description. The name should be a verb-noun pair the model can pattern-match on (`create_note`, `delete_note`); the description should tell the model *when* to call it, not *how* it works internally.
+
+**What I will learn next**: Resources and prompts — the other two MCP primitives — and how they differ from tools in terms of who initiates the call.

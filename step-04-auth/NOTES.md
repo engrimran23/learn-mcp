@@ -46,3 +46,11 @@ npx wrangler deploy
 
 - Connected to claude.ai with OAuth sign-in âœ…
 - Connected to ChatGPT with OAuth sign-in âœ…
+
+## Reflection
+
+**What I learned**: OAuth 2.1 for MCP is a standard browser redirect flow: the client opens a login page, the user signs in, the server issues a code, the client exchanges it for a Bearer token. The critical part is that the Bearer token must be checked on *every* `/mcp` request — not just at connection time — because a removed user should lose access immediately, not at token expiry.
+
+**What was hard**: The Dynamic Client Registration step. MCP clients register themselves at `/auth/register` before the user ever sees a login page. It was not obvious that the client `client_id` and `client_secret` returned here should be stored server-side so the token endpoint can validate them later. Skipping that validation was a security gap the board flagged.
+
+**What I will learn next**: Row-level security in Neon so that the database itself enforces tenant isolation as a second layer, independent of the application code.

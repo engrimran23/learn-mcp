@@ -55,3 +55,11 @@ MCP prompts are still in the spec but rarely used because:
 
 - Connected to claude.ai as a custom connector âœ…
 - Connected to ChatGPT as a custom MCP server âœ…
+
+## Reflection
+
+**What I learned**: The three MCP primitives serve different actors. Tools are called by the model at its own discretion. Resources are attached by the user before the conversation starts — the model sees the content but the user chose to include it. Prompts are picked by the user to start a task with a pre-written template. Understanding who initiates each primitive changes how you design the server.
+
+**What was hard**: Knowing when *not* to use a resource. It is tempting to expose everything as a resource because it feels cleaner, but most of the time the model needs to decide at runtime whether to fetch data — which means a tool, not a resource.
+
+**What I will learn next**: OAuth 2.1 and multi-tenancy — because a server that anyone can call is only useful for demos. Real MCP servers need authentication so each user sees only their own data.

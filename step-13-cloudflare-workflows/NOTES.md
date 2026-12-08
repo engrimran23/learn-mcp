@@ -54,3 +54,11 @@ Then: `Check the status again`
 
 - Connected to claude.ai with OAuth sign-in âœ…
 - Connected to ChatGPT with OAuth sign-in âœ…
+
+## Reflection
+
+**What I learned**: Workflows save each step's result durably — if the Worker restarts or is redeployed while a report is running, the Workflow resumes from the last finished step, not from the beginning. `step.waitForEvent` is the right pattern for human-in-the-loop approval: the Workflow suspends until the event arrives or the timeout fires, without holding a Worker instance open.
+
+**What was hard**: The authority re-check inside the Workflow. The user who started the report and the admin who approves it are both re-checked at publish time, not at start time. This means a user removed between starting and approving causes a `refused` result, not a silent success. Getting the timing of these checks right (publish step, not create step) required thinking about what "authority at run time" means in a durable job.
+
+**What I will learn next**: The MCP Tasks extension — so clients that support it can display a progress bar and input prompt for the approval step, instead of requiring the user to remember to check the report status manually.

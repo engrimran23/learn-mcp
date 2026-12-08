@@ -48,3 +48,11 @@ npm test
 ## CI badge
 
 Tests run automatically on every push via `.github/workflows/ci.yml`.
+
+## Reflection
+
+**What I learned**: The difference between testing helper functions and testing the server. A test that imports `signState` and `verifyState` from the same file and round-trips them proves the functions are internally consistent, but it does not prove the server rejects a tampered token when a tool is called. Real server tests must call the tool handler (or the HTTP endpoint) with a crafted request and assert on the response — that is the only way to catch a gap between the helper and its caller.
+
+**What was hard**: The CI placement. The `.github/workflows/ci.yml` file inside a step subfolder is never triggered by GitHub Actions, which only watches `.github/` at the repository root. Moving CI to the root (with a path filter for the step folder) is the fix. This went unnoticed until the board pointed it out.
+
+**What I will learn next**: Multi-environment deployments — staging and production with separate secrets and a manual approval gate so a bad deploy can be stopped before it reaches users.

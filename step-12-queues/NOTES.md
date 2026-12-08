@@ -72,3 +72,11 @@ Then: `Check the status of import <import_id>`
 
 - Connected to claude.ai with OAuth sign-in âœ…
 - Connected to ChatGPT with OAuth sign-in âœ…
+
+## Reflection
+
+**What I learned**: Queues decouple slow work from tool calls. A tool call must respond in under 30 seconds; a 500-row CSV import at ~10ms per row takes 5 seconds per batch. By splitting the CSV into batches, enqueuing them, and returning an import ID immediately, the tool is fast and the actual work happens in the background. The dead-letter queue catches batches that fail all 3 retries — without it, failures are silently lost.
+
+**What was hard**: Idempotent writes. The queue consumer may retry a batch if it crashes partway through. Without the deduplication check (`ON CONFLICT DO NOTHING` on the unique order key), a crash halfway through a 50-row batch would double-insert the rows that already succeeded. Getting the idempotency key right (customer + date + product + quantity + importId) was the core design challenge.
+
+**What I will learn next**: Cloudflare Workflows — for jobs that need to survive a Worker restart, support approval steps, and resume from exactly where they stopped.

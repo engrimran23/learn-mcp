@@ -49,3 +49,11 @@ Start a sales report, then check its status every 30 seconds until it finishes, 
 
 - Connected to claude.ai with OAuth sign-in ✅
 - Connected to ChatGPT with OAuth sign-in ✅ (fallback tools only)
+
+## Reflection
+
+**What I learned**: The MCP Tasks extension maps a long-running server job to a lifecycle the client understands: `working`, `input_required`, `completed`, `failed`. Mapping my Workflow states to these MCP states (`awaiting_approval` ? `input_required`) was the key design step. When a client supports Tasks, the user sees a native progress UI; when it doesn't (ChatGPT), the fallback tools (`get_report_status`, `approve_report`) give the same result through regular tool calls.
+
+**What was hard**: The Tasks extension was implemented as custom HTTP endpoints (`/tasks/get`, `/tasks/update`, `/tasks/cancel`) rather than as a proper MCP protocol extension on the `/mcp` endpoint. The board flagged this as a stack deviation. The correct approach is to handle tasks through the MCP server itself, not as separate REST routes.
+
+**What I will learn next**: The MCP Events extension � for push notifications so clients don't have to poll for new orders or threshold alerts.

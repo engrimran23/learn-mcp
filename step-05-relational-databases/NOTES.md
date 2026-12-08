@@ -55,3 +55,11 @@ revenue_by_city, top_products_this_month, total_sales_summary
 
 - Connected to claude.ai with OAuth sign-in âœ…
 - Connected to ChatGPT with OAuth sign-in âœ…
+
+## Reflection
+
+**What I learned**: Third Normal Form means every non-key column depends on the whole key and nothing but the key. In practice that means: store a customer's city once in the `customers` table, not on every order row. The one exception is `unit_price_at_sale` in `order_items` — that deliberately breaks normalization to preserve the price at the time of sale, because the product's current price is not the right answer for a historical order.
+
+**What was hard**: Connecting from a Cloudflare Worker to Neon. The standard Postgres TCP driver does not work in Workers by default — you need `nodejs_compat` in `wrangler.toml` and the `postgres` package (not `pg`). Getting the first successful query took longer than the schema design itself.
+
+**What I will learn next**: Row-level security and Hyperdrive — the two things that make Neon production-ready inside a multi-tenant MCP server.

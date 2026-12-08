@@ -64,3 +64,11 @@ Events from Company A are never visible to Company B. The `events` table has RLS
 - **Hyperdrive**: reuses step-14 config (`b6b049fbe0584307a78fd1a0ba291c0d`)
 - **New Cloudflare Queue**: `order-events` (producer + consumer on this Worker)
 - **Workflow**: renamed to `sales-report-15` to avoid colliding with step-14's `sales-report`
+
+## Reflection
+
+**What I learned**: Domain events are most useful when the client can receive them without polling. The MCP Events extension defines subscriptions, polling and webhook delivery — but neither Claude nor ChatGPT supported it at build time, so `list_recent_events` as a fallback tool was the only way users actually see events today. Publishing via Queue (non-blocking) and storing in Neon (queryable) is still the right architecture: once client support lands, the delivery layer upgrades without changing the event production or storage.
+
+**What was hard**: Threshold deduplication. After each `order.created` event, the consumer checks whether monthly revenue now exceeds the threshold. The check must be idempotent: the threshold event should fire exactly once per org+month, even if the consumer retries. `ON CONFLICT (org_id, month) DO NOTHING` on the threshold event insert was the fix.
+
+**What I will learn next**: Security hardening — specifically HMAC-signed two-step confirmation for destructive actions, and structured audit logging so there is a record of every write.

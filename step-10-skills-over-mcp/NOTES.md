@@ -56,3 +56,11 @@ npx wrangler deploy
 
 - Connected to claude.ai with OAuth sign-in âœ…
 - Connected to ChatGPT with OAuth sign-in âœ…
+
+## Reflection
+
+**What I learned**: Skills over MCP give the model workflow context that is too long to put in a tool description. The `cacheScope: "private"` setting on company-specific skills is critical — without it, one company's playbook could be served from cache to another company's model session. Skills versioning (incrementing on every update) forces client re-approval, which prevents a user from silently acting on stale workflow instructions.
+
+**What was hard**: Deciding what belongs in a skill vs a tool description. The rule: if the guidance is static and applies to every call of a tool, it goes in the tool description. If it is company-specific, changes over time, or is too long for a description, it goes in a skill.
+
+**What I will learn next**: Durable Objects for per-user state — specifically for draft orders that need to persist across multiple messages in a conversation without storing them in Neon on every partial update.
