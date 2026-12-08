@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   migrate, getUserByEmail, createUser, createTenant, createToken,
   getToken, getUserById, getTenantMembers, createAuthCode, consumeAuthCode,
+  createClient, getClient,
 } from "./db.js";
 import {
   hashPassword, verifyPassword, generateId, generateToken,
@@ -138,19 +139,23 @@ export default {
       return Response.json(getAuthMetadata(baseUrl), { headers: { "Access-Control-Allow-Origin": "*" } });
     }
 
-    // Dynamic Client Registration — accept any client, return a client_id
+    // Dynamic Client Registration — store client so we can validate redirect_uri later
     if (url.pathname === "/auth/register" && request.method === "POST") {
       let body: Record<string, unknown> = {};
       try { body = await request.json() as Record<string, unknown>; } catch { /* empty body */ }
       const redirectUris = (body.redirect_uris as string[]) ?? [];
+      const clientId = generateId();
+      const clientSecret = generateToken();
+      const clientName = (body.client_name as string | undefined) ?? "MCP Client";
+      await createClient(env.DB, clientId, clientSecret, redirectUris, clientName);
       return Response.json({
-        client_id: generateId(),
-        client_secret: generateToken(),
+        client_id: clientId,
+        client_secret: clientSecret,
         redirect_uris: redirectUris,
         grant_types: ["authorization_code"],
         response_types: ["code"],
         token_endpoint_auth_method: "client_secret_post",
-        client_name: body.client_name ?? "MCP Client",
+        client_name: clientName,
       }, { headers: { "Access-Control-Allow-Origin": "*" } });
     }
 
@@ -191,12 +196,21 @@ export default {
       const password = form.get("password") as string;
       const redirectUri = url.searchParams.get("redirect_uri") ?? "";
       const state = url.searchParams.get("state") ?? "";
+      const clientId = url.searchParams.get("client_id") ?? "";
+      const codeChallenge = url.searchParams.get("code_challenge") ?? undefined;
+      // Validate redirect_uri against registered client
+      if (clientId) {
+        const client = await getClient(env.DB, clientId);
+        if (!client || (client.redirect_uris.length > 0 && !client.redirect_uris.includes(redirectUri))) {
+          return new Response("Invalid redirect_uri for this client.", { status: 400 });
+        }
+      }
       const user = await getUserByEmail(env.DB, email);
       if (!user || !(await verifyPassword(password, user.password_hash))) {
         return new Response("Invalid email or password.", { status: 401 });
       }
       const code = generateToken();
-      await createAuthCode(env.DB, code, user.id, user.tenant_id);
+      await createAuthCode(env.DB, code, user.id, user.tenant_id, redirectUri, codeChallenge);
       const redirect = new URL(redirectUri);
       redirect.searchParams.set("code", code);
       if (state) redirect.searchParams.set("state", state);
@@ -207,9 +221,25 @@ export default {
     if (url.pathname === "/auth/token" && request.method === "POST") {
       const body = await request.formData().catch(() => null);
       const code = body?.get("code") as string;
+      const codeVerifier = body?.get("code_verifier") as string | null;
+      const redirectUri = body?.get("redirect_uri") as string | null;
       if (!code) return Response.json({ error: "invalid_request" }, { status: 400 });
       const result = await consumeAuthCode(env.DB, code);
       if (!result) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      // Validate redirect_uri matches what was used in authorization
+      if (redirectUri && result.redirectUri && redirectUri !== result.redirectUri) {
+        return Response.json({ error: "invalid_grant", error_description: "redirect_uri mismatch" }, { status: 400 });
+      }
+      // Validate PKCE if code_challenge was set
+      if (result.codeChallenge) {
+        if (!codeVerifier) return Response.json({ error: "invalid_request", error_description: "code_verifier required" }, { status: 400 });
+        const verifierBytes = new TextEncoder().encode(codeVerifier);
+        const challengeBytes = await crypto.subtle.digest("SHA-256", verifierBytes);
+        const computedChallenge = btoa(String.fromCharCode(...new Uint8Array(challengeBytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+        if (computedChallenge !== result.codeChallenge) {
+          return Response.json({ error: "invalid_grant", error_description: "PKCE verification failed" }, { status: 400 });
+        }
+      }
       const tokenId = generateToken();
       const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
       await createToken(env.DB, { id: tokenId, user_id: result.userId, tenant_id: result.tenantId, expires_at: expiresAt });

@@ -11,7 +11,7 @@ import postgres from "postgres";
 import {
   migrate, getUserByEmail, createUser, createTenant, createToken,
   getToken, getUserById, getTenantById, getTenantMembers,
-  removeMember, createAuthCode, consumeAuthCode,
+  removeMember, createAuthCode, consumeAuthCode, createClient, getClient,
 } from "./db.js";
 import {
   hashPassword, verifyPassword, generateId, generateToken,
@@ -279,7 +279,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
       const data = await forTenant(sql, ctx.orgId, async (tx) => {
         const [po] = await tx`SELECT po.id, s.name AS supplier_name, po.status, po.created_at::text, po.expected_delivery::text, po.notes FROM inv_purchase_orders po JOIN inv_suppliers s ON s.id = po.supplier_id WHERE po.id = ${po_id} AND po.org_id = ${ctx.orgId}`;
         if (!po) throw new Error("Purchase order not found.");
-        const items = await tx`SELECT p.name AS product_name, i.qty_ordered, i.unit_cost::numeric, i.qty_received FROM inv_po_items i JOIN inv_products p ON p.id = i.product_id WHERE i.po_id = ${po_id}`;
+        const items = await tx`SELECT p.name AS product_name, i.qty_ordered, i.unit_cost::numeric, i.qty_received FROM inv_po_items i JOIN inv_products p ON p.id = i.product_id AND p.org_id = ${ctx.orgId} WHERE i.po_id = ${po_id}`;
         return { ...po, items };
       });
       return {
@@ -308,6 +308,8 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
         if (!supplier) throw new Error("Supplier not found.");
         const [po] = await tx`INSERT INTO inv_purchase_orders (org_id, supplier_id, status, notes, expected_delivery) VALUES (${ctx.orgId}, ${supplier_id}, 'draft', ${notes ?? null}, ${expected_delivery ?? null}) RETURNING id`;
         for (const item of items) {
+          const [product] = await tx`SELECT id FROM inv_products WHERE id = ${item.product_id} AND org_id = ${ctx.orgId}`;
+          if (!product) throw new Error(`Product ${item.product_id} not found in your company.`);
           await tx`INSERT INTO inv_po_items (po_id, product_id, qty_ordered, unit_cost) VALUES (${po.id}, ${item.product_id}, ${item.qty_ordered}, ${item.unit_cost})`;
         }
         const total = items.reduce((s, i) => s + i.qty_ordered * i.unit_cost, 0);
@@ -404,6 +406,8 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
         if (!supplier) throw new Error("Supplier not found.");
         const [po] = await tx`INSERT INTO inv_purchase_orders (org_id, supplier_id, status, notes, expected_delivery) VALUES (${ctx.orgId}, ${supplierId}, 'draft', ${notes ?? null}, ${draft.order_date ?? null}) RETURNING id`;
         for (const item of draft.items) {
+          const [product] = await tx`SELECT id FROM inv_products WHERE id = ${item.product_id} AND org_id = ${ctx.orgId}`;
+          if (!product) throw new Error(`Product ${item.product_id} not found in your company.`);
           await tx`INSERT INTO inv_po_items (po_id, product_id, qty_ordered, unit_cost) VALUES (${po.id}, ${item.product_id}, ${item.quantity}, 0)`;
         }
         return { po_id: po.id, item_count: draft.items.length };
@@ -503,7 +507,11 @@ export default {
     if (url.pathname === "/auth/register" && request.method === "POST") {
       let body: Record<string, unknown> = {};
       try { body = await request.json() as Record<string, unknown>; } catch { /* empty */ }
-      return Response.json({ client_id: generateId(), client_secret: generateToken(), redirect_uris: (body.redirect_uris as string[]) ?? [], grant_types: ["authorization_code"], response_types: ["code"], token_endpoint_auth_method: "client_secret_post", client_name: body.client_name ?? "MCP Client" }, { headers: { "Access-Control-Allow-Origin": "*" } });
+      const redirectUris = (body.redirect_uris as string[]) ?? [];
+      const clientId = generateId(); const clientSecret = generateToken();
+      const clientName = (body.client_name as string | undefined) ?? "MCP Client";
+      await createClient(env.DB, clientId, clientSecret, redirectUris, clientName);
+      return Response.json({ client_id: clientId, client_secret: clientSecret, redirect_uris: redirectUris, grant_types: ["authorization_code"], response_types: ["code"], token_endpoint_auth_method: "client_secret_post", client_name: clientName }, { headers: { "Access-Control-Allow-Origin": "*" } });
     }
 
     if (url.pathname === "/auth/signup" && request.method === "GET") return new Response(signupPage(baseUrl, Object.fromEntries(url.searchParams)), { headers: { "Content-Type": "text/html" } });
@@ -526,10 +534,19 @@ export default {
       const password = form.get("password") as string;
       const redirectUri = url.searchParams.get("redirect_uri") ?? "";
       const state = url.searchParams.get("state") ?? "";
+      const clientId = url.searchParams.get("client_id") ?? "";
+      const codeChallenge = url.searchParams.get("code_challenge") ?? undefined;
+      // Validate redirect_uri against registered client
+      if (clientId) {
+        const client = await getClient(env.DB, clientId);
+        if (!client || (client.redirect_uris.length > 0 && !client.redirect_uris.includes(redirectUri))) {
+          return new Response("Invalid redirect_uri for this client.", { status: 400 });
+        }
+      }
       const user = await getUserByEmail(env.DB, email);
       if (!user || user.role === "removed" || !(await verifyPassword(password, user.password_hash))) return new Response("Invalid email or password.", { status: 401 });
       const code = generateToken();
-      await createAuthCode(env.DB, code, user.id, user.tenant_id);
+      await createAuthCode(env.DB, code, user.id, user.tenant_id, redirectUri, codeChallenge);
       const redirect = new URL(redirectUri);
       redirect.searchParams.set("code", code); if (state) redirect.searchParams.set("state", state);
       return Response.redirect(redirect.toString(), 302);
@@ -538,9 +555,23 @@ export default {
     if (url.pathname === "/auth/token" && request.method === "POST") {
       const body = await request.formData().catch(() => null);
       const code = body?.get("code") as string;
+      const codeVerifier = body?.get("code_verifier") as string | null;
+      const redirectUri = body?.get("redirect_uri") as string | null;
       if (!code) return Response.json({ error: "invalid_request" }, { status: 400 });
       const result = await consumeAuthCode(env.DB, code);
       if (!result) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      // Validate redirect_uri matches what was used in authorization
+      if (redirectUri && result.redirectUri && redirectUri !== result.redirectUri) {
+        return Response.json({ error: "invalid_grant", error_description: "redirect_uri mismatch" }, { status: 400 });
+      }
+      // Validate PKCE if code_challenge was set
+      if (result.codeChallenge) {
+        if (!codeVerifier) return Response.json({ error: "invalid_request", error_description: "code_verifier required" }, { status: 400 });
+        const verifierBytes = new TextEncoder().encode(codeVerifier);
+        const challengeBytes = await crypto.subtle.digest("SHA-256", verifierBytes);
+        const computedChallenge = btoa(String.fromCharCode(...new Uint8Array(challengeBytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+        if (computedChallenge !== result.codeChallenge) return Response.json({ error: "invalid_grant", error_description: "PKCE verification failed" }, { status: 400 });
+      }
       const tokenId = generateToken();
       await createToken(env.DB, { id: tokenId, user_id: result.userId, tenant_id: result.tenantId, expires_at: Date.now() + 86400000 });
       return Response.json({ access_token: tokenId, token_type: "Bearer", expires_in: 86400 });

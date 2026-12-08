@@ -1514,12 +1514,17 @@ export default {
         return Response.json({ error: "Stripe not configured" }, { status: 503 });
       }
 
-      // Verify Stripe signature using HMAC-SHA256
+      // Verify Stripe signature using HMAC-SHA256 and reject events older than 5 minutes
       try {
         const parts = sig.split(",").reduce((acc: Record<string, string>, p) => {
           const [k, v] = p.split("="); acc[k] = v; return acc;
         }, {});
         const timestamp = parts["t"];
+        // Replay attack prevention: reject events older than 5 minutes
+        const eventAge = Math.floor(Date.now() / 1000) - parseInt(timestamp ?? "0", 10);
+        if (!timestamp || isNaN(eventAge) || eventAge > 300) {
+          return Response.json({ error: "Webhook timestamp too old" }, { status: 400 });
+        }
         const signed = `${timestamp}.${payload}`;
         const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.STRIPE_WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
         const sigBytes = new Uint8Array((parts["v1"] ?? "").match(/../g)?.map((h: string) => parseInt(h, 16)) ?? []);
