@@ -1,14 +1,27 @@
-// OAuth 2.1 server utilities using Web Crypto API
+﻿// OAuth 2.1 server utilities using Web Crypto API
 
 export async function hashPassword(password: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(password);
-  const hash = await crypto.subtle.digest("SHA-256", data);
-  return btoa(String.fromCharCode(...new Uint8Array(hash)));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const saltHex = [...salt].map(b => b.toString(16).padStart(2, "0")).join("");
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" }, key, 256);
+  const hashHex = [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, "0")).join("");
+  return `${saltHex}:${hashHex}`;
 }
 
-export async function verifyPassword(password: string, hash: string): Promise<boolean> {
-  return (await hashPassword(password)) === hash;
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (!stored.includes(":")) {
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password));
+    return btoa(String.fromCharCode(...new Uint8Array(hash))) === stored;
+  }
+  const colonIdx = stored.indexOf(":");
+  const saltHex = stored.slice(0, colonIdx);
+  const expectedHex = stored.slice(colonIdx + 1);
+  const salt = new Uint8Array((saltHex.match(/../g) ?? []).map((h: string) => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" }, key, 256);
+  const hashHex = [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, "0")).join("");
+  return hashHex === expectedHex;
 }
 
 export function generateId(): string {

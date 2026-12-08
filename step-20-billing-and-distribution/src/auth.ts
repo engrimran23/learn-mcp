@@ -1,4 +1,4 @@
-// OAuth 2.1 server utilities using Web Crypto API
+﻿// OAuth 2.1 server utilities using Web Crypto API
 
 export async function hashPassword(password: string): Promise<string> {
   const encoder = new TextEncoder();
