@@ -1,0 +1,83 @@
+name: CI — Stockroom MCP Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # ── Capstone security + isolation tests ──────────────────────────────────────
+  test-capstone-security:
+    name: Capstone security tests (HMAC, tenant isolation)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-21-capstone-mcp-app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run security + HMAC tests
+        run: npx vitest run test/security.test.ts
+        env:
+          HMAC_SECRET: "ci-test-hmac-secret-32-bytes-pad!"
+
+  # ── Capstone integration tests (live server) ──────────────────────────────────
+  test-capstone-integration:
+    name: Capstone integration tests (live server, auth, cross-company)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-21-capstone-mcp-app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run integration tests (calls live server)
+        run: npx vitest run test/integration.test.ts
+        timeout-minutes: 5
+        env:
+          STOCKROOM_URL: https://learn-mcp-step-21.stockroom-imran.workers.dev
+
+  # ── Step-17 security tests ────────────────────────────────────────────────────
+  test-step17:
+    name: Step 17 security tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-17-testing-and-observability
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: step-17-testing-and-observability/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run tests
+        run: npm test
+        env:
+          HMAC_SECRET: "ci-test-hmac-secret-32-bytes-pad!"

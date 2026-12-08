@@ -40,14 +40,25 @@ Completed directory submission checklist for Claude Connectors Directory and Cha
 
 ## Stripe setup (to activate real billing)
 
-1. Create a free Stripe account at stripe.com (test mode)
-2. Create two products: "Stockroom Pro" and "Stockroom Team"
-3. Create monthly prices for each; copy the Price IDs
-4. Update `PLANS` in `src/index.ts` with real price IDs
-5. `wrangler secret put STRIPE_SECRET_KEY` with your `sk_test_...` key
-6. Set up a webhook in Stripe dashboard pointing to `/stripe/webhook`
-7. `wrangler secret put STRIPE_WEBHOOK_SECRET` with your `whsec_...` key
-8. Redeploy
+The code is ready — only the Stripe price IDs and secrets need to be filled in.
+
+1. Create a free Stripe account at [stripe.com](https://stripe.com) → go to Test mode
+2. Dashboard → Products → **+ Add product**
+   - Name: "Stockroom Pro", Price: $29/month (recurring), copy `price_1Q...` → paste as `stripe_price_id` in PLANS.pro
+   - Name: "Stockroom Team", Price: $99/month (recurring), copy `price_1Q...` → paste as `stripe_price_id` in PLANS.team
+3. Update `PLANS` in `src/index.ts` with both real price IDs (replace the `price_1Qxxxx...` placeholders)
+4. Set secrets:
+   ```bash
+   npx wrangler secret put STRIPE_SECRET_KEY     # paste sk_test_...
+   npx wrangler secret put STRIPE_WEBHOOK_SECRET # paste whsec_... (from step 6)
+   ```
+5. Set up webhook: Dashboard → Developers → Webhooks → **+ Add endpoint**
+   - URL: `https://learn-mcp-step-20.stockroom-imran.workers.dev/stripe/webhook`
+   - Events: `checkout.session.completed`, `customer.subscription.deleted`
+   - Copy the signing secret (`whsec_...`) and use it in step 4
+6. Deploy: `npx wrangler deploy`
+
+**What the code does once configured**: The `/auth/token` endpoint guards checkout, `upgrade_plan` creates a real Stripe Checkout session server-side, the session→org mapping is stored in Neon, and the webhook updates the company plan after payment is confirmed. Duplicate webhook events are ignored via `stripe_events` idempotency table. Webhook replay attacks are blocked by the 5-minute timestamp window check.
 
 ## Billing security
 
@@ -61,6 +72,6 @@ Completed directory submission checklist for Claude Connectors Directory and Cha
 
 **What I learned**: Billing in a multi-tenant MCP server requires three moving parts to work together: a per-company usage counter (Durable Object for atomic increments), a plan table in Neon (the source of truth for limits), and Stripe webhooks that update the plan when a checkout session completes. The `checkAndIncrementUsage()` helper must run at the top of every tool call, before any database work, so an over-limit company never performs side effects it cannot pay for.
 
-**What was hard**: The Stripe price IDs. The `PLANS` object was left with placeholder price IDs (`price_pro_monthly`, `price_team_monthly`) because Stripe account setup requires leaving the code editor and creating products in the Stripe dashboard. This meant the checkout flow could not actually complete � the board deducted marks for it. The fix is straightforward: create test-mode products in Stripe, copy the `price_...` IDs, and update the constants.
+**What was hard**: The Stripe price IDs. The `PLANS` object was left with placeholder price IDs (`price_pro_monthly`, `price_team_monthly`) because Stripe account setup requires leaving the code editor and creating products in the Stripe dashboard. This meant the checkout flow could not actually complete � the board deducted marks for it. The fix is straightforward: create test-mode products in Stripe, copy the `price_...` IDs, and update the constants.
 
-**What I will learn next**: The capstone � bringing every piece (auth, RLS, Durable Objects, queues, generative UI, billing, security, testing) together into a focused product that solves a real business problem for a real user.
+**What I will learn next**: The capstone � bringing every piece (auth, RLS, Durable Objects, queues, generative UI, billing, security, testing) together into a focused product that solves a real business problem for a real user.

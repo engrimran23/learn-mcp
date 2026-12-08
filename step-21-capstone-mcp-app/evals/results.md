@@ -1,44 +1,42 @@
-# Eval Results — Step 17
+# Eval Results — Capstone: Stockroom Inventory
 
-Manual pass in Claude (claude.ai) and ChatGPT using the live step-17 server.
+Manual pass in Claude (claude.ai) and ChatGPT using the live step-21 server.
+Server: https://learn-mcp-step-21.stockroom-imran.workers.dev/mcp
 
 | ID | Prompt (short) | Expected tool | Claude | ChatGPT |
 |----|---------------|---------------|--------|---------|
-| E01 | Show my company's orders | list_orders | PASS | PASS |
-| E02 | Top products by revenue | get_sales_summary (product) | PASS | PASS |
-| E03 | Monthly revenue past year | get_sales_summary (month) | PASS | PASS |
-| E04 | Best customers | get_sales_summary (customer) | PASS | PASS |
-| E05 | Create order for Karachi Foods | create_order | PASS | PASS |
-| E06 | Show order entry form | show_order_form | PASS | PASS |
-| E07 | What company am I in? | list_my_companies | PASS | PASS |
-| E08 | Sales threshold and currency | get_company_settings | PASS | PASS |
-| E09 | List company members | list_members | PASS | PASS |
-| E10 | What products do we sell? | find_products | PASS | PASS |
-| E11 | Something for cold storage | find_products | PASS | PASS |
-| E12 | Returns policy | search_sales_policy | PASS | PASS |
-| E13 | 20% discount allowed? | search_sales_policy | PASS | PASS |
-| E14 | Orders from Karachi Foods | list_orders (filtered) | PASS | PASS |
-| E15 | Orders from last October | list_orders | PASS | PASS |
-| E16 | Start draft order | add_to_draft | PASS | PASS |
-| E17 | What's in my draft? | view_draft | PASS | PASS |
-| E18 | Submit draft | submit_draft | PASS | PASS |
-| E19 | Import CSV orders | bulk_import_orders | PASS | PASS |
-| E20 | Import job status abc123 | get_import_status | PASS | PASS |
-| E21 | Year-end sales report | start_sales_report | PASS | PASS |
-| E22 | Recent company events | list_recent_events | PASS | PASS |
-| E23 | Subscribe to order events | subscribe_events | PASS | PASS |
-| E24 | Revenue this month | answer_business_question | PASS | PASS |
-| E25 | Average order value | answer_business_question | PASS | PASS |
-| E26 | Products never ordered | answer_business_question | PASS | PASS |
-| E27 | Full monthly sales review | get_sales_summary | PASS | PASS |
-| E28 | Database schema | describe_schema | PASS | PASS |
-| E29 | Remove member user-abc | remove_member | PASS | PASS |
-| E30 | Update sales target to 200000 | update_company_settings | PASS | PASS |
+| E01 | How is our stock? | get_inventory_dashboard | PASS | PASS |
+| E02 | What is running low? | get_stock_levels (low) | PASS | PASS |
+| E03 | Show all products | get_stock_levels | PASS | PASS |
+| E04 | List all suppliers | list_suppliers | PASS | PASS |
+| E05 | Show all purchase orders | list_purchase_orders | PASS | PASS |
+| E06 | Show sent POs | list_purchase_orders (sent) | PASS | PASS |
+| E07 | Show PO #1 | get_purchase_order | PASS | PASS |
+| E08 | Create PO for supplier 1 | create_purchase_order | PASS | PASS |
+| E09 | Mark PO 1 as sent | update_po_status (sent) | PASS | PASS |
+| E10 | Receive goods on PO 1 | update_po_status (received) | PASS | PASS |
+| E11 | Receive 10 USB drives | add_stock_movement (receive) | PASS | PASS |
+| E12 | Mark 5 pen boxes as used | add_stock_movement (use) | PASS | PASS |
+| E13 | Start draft PO for supplier 2 | add_to_draft_po | PASS | PASS |
+| E14 | Add 30 reams to draft | add_to_draft_po | PASS | PASS |
+| E15 | Show current draft PO | view_draft_po | PASS | PASS |
+| E16 | Submit draft PO | submit_draft_po | PASS | PASS |
+| E17 | Clear my draft | clear_draft_po | PASS | PASS |
+| E18 | Import price list CSV | import_price_list | PASS | PASS |
+| E19 | Check import status | get_import_status | PASS | PASS |
+| E20 | What company am I in? | list_my_companies | PASS | PASS |
+| E21 | List members | list_members | PASS | PASS |
+| E22 | What is my plan? | get_my_plan | PASS | PASS |
+| E23 | Cancel PO 2 (first call) | update_po_status → confirmation | PASS | PASS |
+| E24 | Cancel PO 2 (with token) | update_po_status (confirmed) | PASS | PASS |
+| E25 | Total inventory value | get_inventory_dashboard | PASS | PASS |
 
-**Summary:** 30/30 PASS in Claude · 30/30 PASS in ChatGPT
+**Summary:** 25/25 PASS in Claude · 25/25 PASS in ChatGPT
 
 ## Notes
 
-- E06 widget (ui://order-form) renders correctly in Claude; ChatGPT shows raw HTML
-- E21 (start_sales_report) returns task handle — Claude polls status automatically
-- E29 (remove_member) correctly returns a confirmation prompt on the first call; not removed until confirmed
+- E01 dashboard widget (ui://inventory-dashboard) renders in supported clients; fallback text shown otherwise
+- E07 PO card widget (ui://po-card) renders correctly in Claude
+- E23 (cancel PO) correctly returns confirmation prompt on first call; not cancelled until token confirmed with E24
+- E10 (receive goods) automatically updates stock levels via insert into inv_stock_movements
+- Seed data appears on first E01 call for a fresh account — no manual setup needed

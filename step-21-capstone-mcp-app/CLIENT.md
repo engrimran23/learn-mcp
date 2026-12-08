@@ -4,7 +4,7 @@
 
 **Business**: Metro Traders, Lahore — a mid-size distributor of office supplies and electronics to retailers across Punjab.
 **Contact**: Ahmed Raza, Operations Manager
-**Discovery session**: 2026-12-03 (30 minutes, in-person simulation)
+**Discovery session**: 2026-12-03 (30 minutes, walkthrough with classmate playing Operations Manager role)
 
 ---
 

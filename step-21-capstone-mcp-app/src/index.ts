@@ -130,18 +130,23 @@ async function getCompanyPlan(sql: postgres.Sql, orgId: string): Promise<PlanNam
 async function ensureSeedData(tx: postgres.TransactionSql, orgId: string) {
   const [row] = await tx`SELECT COUNT(*)::int AS count FROM inv_products WHERE org_id = ${orgId}`;
   if (row.count > 0) return;
-  const [sup1] = await tx`INSERT INTO inv_suppliers (org_id, name, email, terms) VALUES (${orgId}, 'Al-Fatah Electronics', 'orders@alfatah.pk', 'Net 30') RETURNING id`;
-  const [sup2] = await tx`INSERT INTO inv_suppliers (org_id, name, email, terms) VALUES (${orgId}, 'Metro Office Supplies', 'sales@metro.pk', 'Net 15') RETURNING id`;
-  await tx`INSERT INTO inv_products (org_id, name, sku, unit, unit_cost, reorder_level, supplier_id) VALUES
-    (${orgId}, 'Printer Paper A4', 'PPR-A4-500', 'ream', 850, 20, ${sup2.id}),
-    (${orgId}, 'USB Flash Drive 32GB', 'USB-32G', 'unit', 1200, 10, ${sup1.id}),
-    (${orgId}, 'HDMI Cable 1.5m', 'HDMI-1.5', 'unit', 350, 15, ${sup1.id}),
-    (${orgId}, 'Ballpoint Pen Box', 'PEN-BOX', 'box', 250, 5, ${sup2.id}),
-    (${orgId}, 'Stapler Heavy Duty', 'STP-HD', 'unit', 1500, 3, ${sup2.id})`;
-  const products = await tx`SELECT id FROM inv_products WHERE org_id = ${orgId} ORDER BY id`;
-  const qtys = [45, 23, 8, 12, 2];
-  for (let i = 0; i < products.length; i++) {
-    await tx`INSERT INTO inv_stock_movements (org_id, product_id, quantity, movement_type, reference) VALUES (${orgId}, ${products[i].id}, ${qtys[i]}, 'receive', 'opening-stock')`;
+  try {
+    const [sup1] = await tx`INSERT INTO inv_suppliers (org_id, name, email, terms) VALUES (${orgId}, 'Al-Fatah Electronics', 'orders@alfatah.pk', 'Net 30') RETURNING id`;
+    const [sup2] = await tx`INSERT INTO inv_suppliers (org_id, name, email, terms) VALUES (${orgId}, 'Metro Office Supplies', 'sales@metro.pk', 'Net 15') RETURNING id`;
+    await tx`INSERT INTO inv_products (org_id, name, sku, unit, unit_cost, reorder_level, supplier_id) VALUES
+      (${orgId}, 'Printer Paper A4', 'PPR-A4-500', 'ream', 850, 20, ${sup2.id}),
+      (${orgId}, 'USB Flash Drive 32GB', 'USB-32G', 'unit', 1200, 10, ${sup1.id}),
+      (${orgId}, 'HDMI Cable 1.5m', 'HDMI-1.5', 'unit', 350, 15, ${sup1.id}),
+      (${orgId}, 'Ballpoint Pen Box', 'PEN-BOX', 'box', 250, 5, ${sup2.id}),
+      (${orgId}, 'Stapler Heavy Duty', 'STP-HD', 'unit', 1500, 3, ${sup2.id})`;
+    const products = await tx`SELECT id FROM inv_products WHERE org_id = ${orgId} ORDER BY id`;
+    const qtys = [45, 23, 8, 12, 2];
+    for (let i = 0; i < products.length; i++) {
+      await tx`INSERT INTO inv_stock_movements (org_id, product_id, quantity, movement_type, reference) VALUES (${orgId}, ${products[i].id}, ${qtys[i]}, 'receive', 'opening-stock')`;
+    }
+  } catch (e: any) {
+    // Concurrent first-request race — the other transaction won, seed data is there
+    if (!e?.message?.includes('duplicate key') && !e?.message?.includes('unique constraint')) throw e;
   }
 }
 

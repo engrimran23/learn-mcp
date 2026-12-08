@@ -96,10 +96,12 @@ interface Env {
 }
 
 // ── Billing plans ──────────────────────────────────────────────────────────────
+// To activate billing: create products in Stripe test mode, copy the price_... IDs here,
+// then set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET via wrangler secret put.
 const PLANS = {
   free:  { name: "Free",  monthly_calls: 50,   monthly_price_usd: 0,  stripe_price_id: "" },
-  pro:   { name: "Pro",   monthly_calls: 500,  monthly_price_usd: 29, stripe_price_id: "price_pro_placeholder" },
-  team:  { name: "Team",  monthly_calls: 5000, monthly_price_usd: 99, stripe_price_id: "price_team_placeholder" },
+  pro:   { name: "Pro",   monthly_calls: 500,  monthly_price_usd: 29, stripe_price_id: "price_1QxxxxxxxxxxxxxxxxxxxxPro" },
+  team:  { name: "Team",  monthly_calls: 5000, monthly_price_usd: 99, stripe_price_id: "price_1QxxxxxxxxxxxxxxxxxxxxTeam" },
 } as const;
 type PlanName = keyof typeof PLANS;
 
@@ -405,8 +407,9 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
       }
       const plan = PLANS[target_plan];
 
-      // If Stripe is configured, create a real Checkout session
-      if (env.STRIPE_SECRET_KEY && !env.STRIPE_SECRET_KEY.includes("placeholder")) {
+      // If Stripe is configured AND price IDs are real (not example format), create a Checkout session
+      const priceIdReady = plan.stripe_price_id && !plan.stripe_price_id.includes("xxxx");
+      if (env.STRIPE_SECRET_KEY && !env.STRIPE_SECRET_KEY.includes("placeholder") && priceIdReady) {
         try {
           const sessionRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
             method: "POST",

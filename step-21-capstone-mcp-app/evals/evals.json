@@ -1,194 +1,27 @@
 [
-  {
-    "id": "E01",
-    "prompt": "Show me my company's orders",
-    "expected_tool": "list_orders",
-    "expected_widget": "ui://orders-table",
-    "category": "orders"
-  },
-  {
-    "id": "E02",
-    "prompt": "What are my top products by revenue?",
-    "expected_tool": "get_sales_summary",
-    "expected_args": { "group_by": "product" },
-    "expected_widget": "ui://sales-chart",
-    "category": "analytics"
-  },
-  {
-    "id": "E03",
-    "prompt": "Show me monthly revenue for the past year",
-    "expected_tool": "get_sales_summary",
-    "expected_args": { "group_by": "month" },
-    "expected_widget": "ui://sales-chart",
-    "category": "analytics"
-  },
-  {
-    "id": "E04",
-    "prompt": "Who are our best customers?",
-    "expected_tool": "get_sales_summary",
-    "expected_args": { "group_by": "customer" },
-    "expected_widget": "ui://sales-chart",
-    "category": "analytics"
-  },
-  {
-    "id": "E05",
-    "prompt": "Create an order for ali@karachifoods.com dated 2026-12-03 with 2 Laptops (product_id 1)",
-    "expected_tool": "create_order",
-    "category": "orders"
-  },
-  {
-    "id": "E06",
-    "prompt": "Show me the order entry form so I can place a new order",
-    "expected_tool": "show_order_form",
-    "expected_widget": "ui://order-form",
-    "category": "orders"
-  },
-  {
-    "id": "E07",
-    "prompt": "What company am I signed into?",
-    "expected_tool": "list_my_companies",
-    "category": "company"
-  },
-  {
-    "id": "E08",
-    "prompt": "What is our sales threshold and currency?",
-    "expected_tool": "get_company_settings",
-    "category": "company"
-  },
-  {
-    "id": "E09",
-    "prompt": "List the members of my company",
-    "expected_tool": "list_members",
-    "category": "members"
-  },
-  {
-    "id": "E10",
-    "prompt": "What products do we sell?",
-    "expected_tool": "find_products",
-    "category": "products"
-  },
-  {
-    "id": "E11",
-    "prompt": "Find me something for cold storage",
-    "expected_tool": "find_products",
-    "category": "products"
-  },
-  {
-    "id": "E12",
-    "prompt": "What does our returns policy say?",
-    "expected_tool": "search_sales_policy",
-    "category": "policy"
-  },
-  {
-    "id": "E13",
-    "prompt": "Can we offer a 20% discount to large customers?",
-    "expected_tool": "search_sales_policy",
-    "category": "policy"
-  },
-  {
-    "id": "E14",
-    "prompt": "Show me orders only from Karachi Foods",
-    "expected_tool": "list_orders",
-    "expected_args": { "customer_name": "Karachi Foods" },
-    "category": "orders"
-  },
-  {
-    "id": "E15",
-    "prompt": "Show me orders from last October",
-    "expected_tool": "list_orders",
-    "category": "orders"
-  },
-  {
-    "id": "E16",
-    "prompt": "Start adding to my draft order — customer ali@karachifoods.com, date 2026-12-03",
-    "expected_tool": "add_to_draft",
-    "category": "draft"
-  },
-  {
-    "id": "E17",
-    "prompt": "What's in my current draft order?",
-    "expected_tool": "view_draft",
-    "category": "draft"
-  },
-  {
-    "id": "E18",
-    "prompt": "Submit my draft order",
-    "expected_tool": "submit_draft",
-    "category": "draft"
-  },
-  {
-    "id": "E19",
-    "prompt": "Import these orders from CSV: customer_email,order_date,product_id,quantity\nali@karachifoods.com,2026-12-03,1,1",
-    "expected_tool": "bulk_import_orders",
-    "category": "import"
-  },
-  {
-    "id": "E20",
-    "prompt": "What is the status of my import job abc123?",
-    "expected_tool": "get_import_status",
-    "category": "import"
-  },
-  {
-    "id": "E21",
-    "prompt": "Generate a year-end sales report for my company",
-    "expected_tool": "start_sales_report",
-    "category": "reports"
-  },
-  {
-    "id": "E22",
-    "prompt": "What are the recent events for my company?",
-    "expected_tool": "list_recent_events",
-    "category": "events"
-  },
-  {
-    "id": "E23",
-    "prompt": "Subscribe me to order created events",
-    "expected_tool": "subscribe_events",
-    "category": "events"
-  },
-  {
-    "id": "E24",
-    "prompt": "How much revenue did we make this month?",
-    "expected_tool": "answer_business_question",
-    "expected_args": { "question": "top_products_this_month" },
-    "category": "analytics"
-  },
-  {
-    "id": "E25",
-    "prompt": "What is our average order value?",
-    "expected_tool": "answer_business_question",
-    "expected_args": { "question": "average_order_value" },
-    "category": "analytics"
-  },
-  {
-    "id": "E26",
-    "prompt": "Which products have never been ordered?",
-    "expected_tool": "answer_business_question",
-    "expected_args": { "question": "products_never_ordered" },
-    "category": "analytics"
-  },
-  {
-    "id": "E27",
-    "prompt": "Show me a full monthly sales review",
-    "expected_tool": "get_sales_summary",
-    "category": "analytics"
-  },
-  {
-    "id": "E28",
-    "prompt": "What is the schema of this database?",
-    "expected_tool": "describe_schema",
-    "category": "misc"
-  },
-  {
-    "id": "E29",
-    "prompt": "Remove the member with user_id user-abc from my company",
-    "expected_tool": "remove_member",
-    "category": "members"
-  },
-  {
-    "id": "E30",
-    "prompt": "Update our monthly sales target to 200000",
-    "expected_tool": "update_company_settings",
-    "category": "company"
-  }
+  { "id": "E01", "prompt": "How is our stock? Give me an overview.", "expected_tool": "get_inventory_dashboard", "expected_widget": "ui://inventory-dashboard", "category": "dashboard" },
+  { "id": "E02", "prompt": "Show me everything that is running low.", "expected_tool": "get_stock_levels", "expected_args": { "show_low_only": true }, "expected_widget": "ui://stock-table", "category": "stock" },
+  { "id": "E03", "prompt": "Show all our products and their current stock.", "expected_tool": "get_stock_levels", "expected_widget": "ui://stock-table", "category": "stock" },
+  { "id": "E04", "prompt": "List all our suppliers.", "expected_tool": "list_suppliers", "category": "suppliers" },
+  { "id": "E05", "prompt": "Show all purchase orders.", "expected_tool": "list_purchase_orders", "category": "purchasing" },
+  { "id": "E06", "prompt": "Show me only the sent purchase orders.", "expected_tool": "list_purchase_orders", "expected_args": { "status": "sent" }, "category": "purchasing" },
+  { "id": "E07", "prompt": "Show me PO number 1.", "expected_tool": "get_purchase_order", "expected_widget": "ui://po-card", "category": "purchasing" },
+  { "id": "E08", "prompt": "Create a purchase order for supplier 1 with 20 HDMI cables at PKR 400 each, delivery 2026-12-20.", "expected_tool": "create_purchase_order", "category": "purchasing" },
+  { "id": "E09", "prompt": "Mark PO 1 as sent.", "expected_tool": "update_po_status", "expected_args": { "status": "sent" }, "category": "purchasing" },
+  { "id": "E10", "prompt": "We received the goods on PO 1.", "expected_tool": "update_po_status", "expected_args": { "status": "received" }, "category": "purchasing" },
+  { "id": "E11", "prompt": "Record receiving 10 USB drives.", "expected_tool": "add_stock_movement", "expected_args": { "movement_type": "receive" }, "category": "stock" },
+  { "id": "E12", "prompt": "Mark 5 pen boxes as used.", "expected_tool": "add_stock_movement", "expected_args": { "movement_type": "use" }, "category": "stock" },
+  { "id": "E13", "prompt": "Start a draft PO for supplier 2, delivery 2026-12-25.", "expected_tool": "add_to_draft_po", "category": "draft-po" },
+  { "id": "E14", "prompt": "Add 30 reams of printer paper to the draft.", "expected_tool": "add_to_draft_po", "category": "draft-po" },
+  { "id": "E15", "prompt": "Show me the current draft PO.", "expected_tool": "view_draft_po", "category": "draft-po" },
+  { "id": "E16", "prompt": "Submit the draft PO.", "expected_tool": "submit_draft_po", "category": "draft-po" },
+  { "id": "E17", "prompt": "Clear my draft PO.", "expected_tool": "clear_draft_po", "category": "draft-po" },
+  { "id": "E18", "prompt": "Import this price list: sku,unit_cost\\nPPR-A4-500,900\\nUSB-32G,1100", "expected_tool": "import_price_list", "category": "price-import" },
+  { "id": "E19", "prompt": "Check the status of import abc-import-123.", "expected_tool": "get_import_status", "category": "price-import" },
+  { "id": "E20", "prompt": "What company am I in?", "expected_tool": "list_my_companies", "category": "company" },
+  { "id": "E21", "prompt": "List all members of this company.", "expected_tool": "list_members", "category": "company" },
+  { "id": "E22", "prompt": "What is my current billing plan?", "expected_tool": "get_my_plan", "category": "billing" },
+  { "id": "E23", "prompt": "Cancel PO 2 — first call (should return confirmation prompt).", "expected_tool": "update_po_status", "expected_args": { "status": "cancelled" }, "category": "security" },
+  { "id": "E24", "prompt": "Cancel PO 2 — confirm with the token from E23.", "expected_tool": "update_po_status", "expected_args": { "status": "cancelled" }, "category": "security" },
+  { "id": "E25", "prompt": "What is the total value of our inventory?", "expected_tool": "get_inventory_dashboard", "category": "dashboard" }
 ]
