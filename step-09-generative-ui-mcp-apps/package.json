@@ -1,5 +1,5 @@
-{
-  "name": "learn-mcp-step-01",
+﻿{
+  "name": "learn-mcp-step-09",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -8,6 +8,7 @@
     "typecheck": "wrangler types && tsc"
   },
   "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@neondatabase/serverless": "^1.2.2",
     "better-auth": "^1.7.29",

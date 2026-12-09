@@ -173,6 +173,17 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
   const connStr = env.HYPERDRIVE?.connectionString ?? env.NEON_URL;
   const sql = postgres(connStr, { max: 1, fetch_types: false });
 
+  // ── MCP Apps: register ui:// resources so clients can render widgets ───────
+  server.resource("inventory-dashboard", "ui://inventory-dashboard", { mimeType: "text/html", description: "Inventory KPI dashboard: SKUs, low-stock count, total value and open POs" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: inventoryDashboardHtml as string }],
+  }));
+  server.resource("stock-table", "ui://stock-table", { mimeType: "text/html", description: "Stock levels table with reorder status" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: stockTableHtml as string }],
+  }));
+  server.resource("po-card", "ui://po-card", { mimeType: "text/html", description: "Purchase order detail card with line items" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: poCardHtml as string }],
+  }));
+
   // ── Dashboard (Core: screens in chat) ─────────────────────────────────────
 
   server.tool("get_inventory_dashboard",
@@ -191,6 +202,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
           { type: "text" as const, text: `Inventory: ${data.total_skus} SKUs, ${data.low_stock_count} low-stock, PKR ${data.total_value.toLocaleString()} total value, ${data.open_pos} open POs.` },
           { type: "resource" as const, resource: { uri: "ui://inventory-dashboard", mimeType: "text/html", text: injectData(inventoryDashboardHtml as string, data) } },
         ],
+        _meta: { ui: { resourceUri: "ui://inventory-dashboard" } },
         structuredContent: data,
       };
     }
@@ -215,6 +227,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
           { type: "text" as const, text: `${products.length} products${show_low_only ? " at or below reorder level" : ""}.` },
           { type: "resource" as const, resource: { uri: "ui://stock-table", mimeType: "text/html", text: injectData(stockTableHtml as string, result) } },
         ],
+        _meta: { ui: { resourceUri: "ui://stock-table" } },
         structuredContent: result,
       };
     }
@@ -292,6 +305,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
           { type: "text" as const, text: `PO #${data.id} — ${data.supplier_name} — ${data.status}` },
           { type: "resource" as const, resource: { uri: "ui://po-card", mimeType: "text/html", text: injectData(poCardHtml as string, data) } },
         ],
+        _meta: { ui: { resourceUri: "ui://po-card" } },
         structuredContent: data,
       };
     }

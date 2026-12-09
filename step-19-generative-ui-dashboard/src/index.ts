@@ -253,6 +253,20 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
   const connStr = env.HYPERDRIVE?.connectionString ?? env.NEON_URL;
   const sql = postgres(connStr, { max: 1, fetch_types: false });
 
+  // ── MCP Apps: register ui:// resources so clients can render widgets ───────
+  server.resource("kpi-dashboard", "ui://kpi-dashboard", { mimeType: "text/html", description: "KPI dashboard: revenue, orders, top product and top customer" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: kpiCardHtml as string }],
+  }));
+  server.resource("orders-table", "ui://orders-table", { mimeType: "text/html", description: "Interactive paginated orders table" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: ordersTableHtml as string }],
+  }));
+  server.resource("sales-chart", "ui://sales-chart", { mimeType: "text/html", description: "Sales chart grouped by month, product or customer" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: salesChartHtml as string }],
+  }));
+  server.resource("order-form", "ui://order-form", { mimeType: "text/html", description: "Interactive order entry form" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: orderFormHtml as string }],
+  }));
+
   // ── Generative UI: KPI Dashboard (step 19) ───────────────────────────────
   // Intent: "how are we doing?", "show me a dashboard", "sales summary", "overview"
   // Returns 4 KPI cards: total revenue, total orders, top product, top customer.
@@ -306,6 +320,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
           { type: "text" as const, text: `KPI Dashboard (${kpis.period}): Revenue ${kpis.total_revenue.toLocaleString()} ${kpis.currency}, ${kpis.total_orders} orders, top product: ${kpis.top_product}, top customer: ${kpis.top_customer}` },
           { type: "resource" as const, resource: { uri: "ui://kpi-dashboard", mimeType: "text/html", text: injectData(kpiCardHtml as string, kpis) } },
         ],
+        _meta: { ui: { resourceUri: "ui://kpi-dashboard" } },
         structuredContent: kpis,
       };
     }
@@ -419,6 +434,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
         { type: "text" as const, text: JSON.stringify(result, null, 2) },
         { type: "resource" as const, resource: { uri: "ui://orders-table", mimeType: "text/html", text: injectData(ordersTableHtml as string, result) } },
       ],
+      _meta: { ui: { resourceUri: "ui://orders-table" } },
       structuredContent: result,
     };
   });
@@ -436,6 +452,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
         { type: "text" as const, text: JSON.stringify(result, null, 2) },
         { type: "resource" as const, resource: { uri: "ui://sales-chart", mimeType: "text/html", text: injectData(salesChartHtml as string, result) } },
       ],
+      _meta: { ui: { resourceUri: "ui://sales-chart" } },
       structuredContent: result,
     };
   });
@@ -587,6 +604,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
         { type: "text" as const, text: "Here is the order form. Fill in the customer email, date and product details." },
         { type: "resource" as const, resource: { uri: "ui://order-form", mimeType: "text/html", text: orderFormHtml as string } },
       ],
+      _meta: { ui: { resourceUri: "ui://order-form" } },
       structuredContent: { form: "order-form" },
     };
   });

@@ -97,6 +97,17 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
   const connStr = env.HYPERDRIVE?.connectionString ?? env.NEON_URL;
   const sql = postgres(connStr, { max: 1, fetch_types: false });
 
+  // ── MCP Apps: register ui:// resources so clients can render widgets ───────
+  server.resource("orders-table", "ui://orders-table", { mimeType: "text/html", description: "Interactive paginated orders table" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: ordersTableHtml as string }],
+  }));
+  server.resource("sales-chart", "ui://sales-chart", { mimeType: "text/html", description: "Sales chart grouped by month, product or customer" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: salesChartHtml as string }],
+  }));
+  server.resource("order-form", "ui://order-form", { mimeType: "text/html", description: "Interactive order entry form" }, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/html", text: orderFormHtml as string }],
+  }));
+
   server.tool("list_my_companies","List the companies you belong to. Reconnect to work in a different company.",{},{ readOnlyHint: true },async () => {
     const tenant = await getTenantById(env.DB, ctx.orgId);
     const result = [{ org_id: ctx.orgId, name: tenant?.name ?? ctx.orgId, tier: ctx.tier, your_role: ctx.role }];
@@ -170,6 +181,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
         { type: "text" as const, text: JSON.stringify(result, null, 2) },
         { type: "resource" as const, resource: { uri: "ui://orders-table", mimeType: "text/html", text: injectData(ordersTableHtml as string, result) } },
       ],
+      _meta: { ui: { resourceUri: "ui://orders-table" } },
       structuredContent: result,
     };
   });
@@ -187,6 +199,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
         { type: "text" as const, text: JSON.stringify(result, null, 2) },
         { type: "resource" as const, resource: { uri: "ui://sales-chart", mimeType: "text/html", text: injectData(salesChartHtml as string, result) } },
       ],
+      _meta: { ui: { resourceUri: "ui://sales-chart" } },
       structuredContent: result,
     };
   });
@@ -336,6 +349,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
         { type: "text" as const, text: "Here is the order form. Fill in the customer email, date and product details." },
         { type: "resource" as const, resource: { uri: "ui://order-form", mimeType: "text/html", text: orderFormHtml as string } },
       ],
+      _meta: { ui: { resourceUri: "ui://order-form" } },
       structuredContent: { form: "order-form" },
     };
   });
