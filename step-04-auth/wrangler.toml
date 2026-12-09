@@ -8,5 +8,5 @@ id = "5b5892ce80434ad6a82730b41578a57b"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "learn-mcp-auth"
-database_id = "4d7aa92f-2ae7-42d4-9471-1c4cda51202d"
+database_name = "learn-mcp-step-04-auth"
+database_id = "6afc561a-822f-470a-a02f-028122ad1558"

@@ -5,8 +5,8 @@ compatibility_flags = ["nodejs_compat"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "learn-mcp-auth"
-database_id = "4d7aa92f-2ae7-42d4-9471-1c4cda51202d"
+database_name = "learn-mcp-step-10-auth"
+database_id = "9b3cabf5-e99b-44cf-93e9-ad5fa8f479a8"
 
 [[hyperdrive]]
 binding = "HYPERDRIVE"

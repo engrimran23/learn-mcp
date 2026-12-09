@@ -4,5 +4,5 @@ compatibility_date = "2026-11-28"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "learn-mcp-auth"
-database_id = "4d7aa92f-2ae7-42d4-9471-1c4cda51202d"
+database_name = "learn-mcp-step-05-auth"
+database_id = "b28028a0-e734-4410-9132-fc4fa2f1f179"
