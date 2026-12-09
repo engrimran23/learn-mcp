@@ -1,7 +1,6 @@
 ﻿name = "learn-mcp-step-19"
 main = "src/index.ts"
 compatibility_date = "2026-11-28"
-compatibility_flags = ["nodejs_compat"]
 
 # â”€â”€ Shared bindings (dev / default) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
