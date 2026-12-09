@@ -1,5 +1,5 @@
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+﻿import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import {
   migrate, getUserByEmail, createUser, createTenant, createToken,
@@ -45,7 +45,10 @@ async function authenticate(request: Request, env: Env): Promise<UserContext | n
 function buildMcpServer(env: Env, ctx: UserContext): McpServer {
   const server = new McpServer({ name: "learn-mcp-step-04", version: "0.4.0" });
 
-  server.tool("list_notes", "List your account notes.", {}, { readOnlyHint: true }, async () => {
+  server.registerTool("list_notes", {
+      description: "List your account notes.",
+      inputSchema: z.object({}),
+    }, async () => {
     const prefix = notePrefix(ctx);
     const list = await env.NOTES.list({ prefix });
     if (list.keys.length === 0) return { content: [{ type: "text" as const, text: "No notes found." }], structuredContent: { notes: [] } };
@@ -61,30 +64,42 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
     };
   });
 
-  server.tool("get_note", "Get a note by ID.", { id: z.string().min(1).max(100) }, { readOnlyHint: true }, async ({ id }) => {
+  server.registerTool("get_note", {
+      description: "Get a note by ID.",
+      inputSchema: z.object({ id: z.string().min(1).max(100) }),
+    }, async ({ id }) => {
     const text = await env.NOTES.get(noteKey(ctx, id));
     if (!text) return { content: [{ type: "text" as const, text: `Note "${id}" not found.` }], structuredContent: { error: "not_found" } };
     return { content: [{ type: "text" as const, text: `[${id}] ${text}` }], structuredContent: { id, text } };
   });
 
-  server.tool("create_note", "Save a new note.", {
+  server.registerTool("create_note", {
+      description: "Save a new note.",
+      inputSchema: z.object({
     id: z.string().min(1).max(100).describe("Short unique ID, e.g. 'karachi-foods-2026-11-29'"),
     text: z.string().min(1).max(500).describe("Note text, up to 500 characters"),
-  }, async ({ id, text }) => {
+  }),
+    }, async ({ id, text }) => {
     const existing = await env.NOTES.get(noteKey(ctx, id));
     if (existing) return { content: [{ type: "text" as const, text: `Note "${id}" already exists.` }], structuredContent: { error: "already_exists" } };
     await env.NOTES.put(noteKey(ctx, id), text);
     return { content: [{ type: "text" as const, text: `Note "${id}" saved.` }], structuredContent: { id, text, created: true } };
   });
 
-  server.tool("delete_note", "Delete a note by ID.", { id: z.string().min(1).max(100) }, { destructiveHint: true }, async ({ id }) => {
+  server.registerTool("delete_note", {
+      description: "Delete a note by ID.",
+      inputSchema: z.object({ id: z.string().min(1).max(100) }),
+    }, async ({ id }) => {
     const existing = await env.NOTES.get(noteKey(ctx, id));
     if (!existing) return { content: [{ type: "text" as const, text: `Note "${id}" not found.` }], structuredContent: { error: "not_found" } };
     await env.NOTES.delete(noteKey(ctx, id));
     return { content: [{ type: "text" as const, text: `Note "${id}" deleted.` }], structuredContent: { id, deleted: true } };
   });
 
-  server.tool("list_company_members", "Admin only: list all members of your company.", {}, { readOnlyHint: true }, async () => {
+  server.registerTool("list_company_members", {
+      description: "Admin only: list all members of your company.",
+      inputSchema: z.object({}),
+    }, async () => {
     if (ctx.role !== "admin") {
       return { content: [{ type: "text" as const, text: "Access denied. Only admins can list company members." }], structuredContent: { error: "forbidden" } };
     }
@@ -95,7 +110,7 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
     };
   });
 
-  server.resource("notes-list", "note://list", { description: "All your notes." }, async () => {
+  server.registerResource("notes-list", "note://list", { description: "All your notes." }, async () => {
     const prefix = notePrefix(ctx);
     const list = await env.NOTES.list({ prefix });
     const notes = [];
@@ -108,13 +123,16 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
     return { contents: [{ uri: "note://list", mimeType: "text/plain", text: content }] };
   });
 
-  server.resource("note-by-id", new ResourceTemplate("note://{id}", { list: undefined }), { description: "A single note by ID." }, async (uri, { id }) => {
+  server.registerResource("note-by-id", new ResourceTemplate("note://{id}", { list: undefined }), { description: "A single note by ID." }, async (uri, { id }) => {
     const noteId = Array.isArray(id) ? id[0] : id;
     const text = await env.NOTES.get(noteKey(ctx, noteId));
     return { contents: [{ uri: uri.href, mimeType: "text/plain", text: text ?? `Note "${noteId}" not found.` }] };
   });
 
-  server.prompt("summarize_notes", "Summarize your notes.", { keyword: z.string().optional() }, async ({ keyword }) => {
+  server.registerPrompt("summarize_notes", {
+      description: "Summarize your notes.",
+      argsSchema: z.object({ keyword: z.string().optional() }),
+    }, async ({ keyword }) => {
     const filter = keyword ? ` Focus on notes mentioning "${keyword}".` : "";
     return {
       messages: [{
@@ -128,7 +146,7 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const baseUrl = `${url.protocol}//${url.host}`;
 
@@ -271,13 +289,7 @@ export default {
           },
         });
       }
-      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      const server = buildMcpServer(env, userCtx);
-      await server.connect(transport);
-      const response = await transport.handleRequest(request);
-      const newHeaders = new Headers(response.headers);
-      newHeaders.set("Access-Control-Allow-Origin", "*");
-      return new Response(response.body, { status: response.status, headers: newHeaders });
+      return createMcpHandler(() => buildMcpServer(env, userCtx))(request, env, ctx);
     }
 
     return new Response("Not found", { status: 404 });

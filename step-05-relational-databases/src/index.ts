@@ -1,5 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+﻿import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { neon } from "@neondatabase/serverless";
 import {
@@ -50,7 +50,7 @@ const BUSINESS_QUESTIONS = [
 
 type BusinessQuestion = typeof BUSINESS_QUESTIONS[number];
 
-async function runBusinessQuestion(sql: ReturnType<typeof neon>, orgId: string, question: BusinessQuestion) {
+async function runBusinessQuestion(sql: any, orgId: string, question: BusinessQuestion) {
   switch (question) {
     case "monthly_revenue":
       return sql`
@@ -132,12 +132,10 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
   const server = new McpServer({ name: "learn-mcp-step-05", version: "0.5.0" });
   const sql = neon(env.NEON_URL);
 
-  server.tool(
-    "describe_schema",
-    "Describe the sales database schema: tables, columns and how they relate. Use this when the user asks about the data structure.",
-    {},
-    { readOnlyHint: true },
-    async () => {
+  server.registerTool("describe_schema", {
+      description: "Describe the sales database schema: tables, columns and how they relate. Use this when the user asks about the data structure.",
+      inputSchema: z.object({}),
+    }, async () => {
       const schema = `
 # Sales Database Schema (3NF)
 
@@ -162,33 +160,23 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
 - unit_price_at_sale is kept in order_items on purpose: it records the price at the time of sale, which may differ from the current unit_price.
       `.trim();
       return { content: [{ type: "text" as const, text: schema }], structuredContent: { schema: "3NF sales schema" } };
-    }
-  );
+    });
 
-  server.tool(
-    "answer_business_question",
-    `Answer one of these named business questions using fixed SQL: ${BUSINESS_QUESTIONS.join(", ")}. Use this when the user asks about sales, revenue, customers or products.`,
-    {
-      question: z.enum(BUSINESS_QUESTIONS).describe("The business question to answer"),
-    },
-    { readOnlyHint: true },
-    async ({ question }) => {
+  server.registerTool("answer_business_question", {
+      description: `Answer one of these named business questions using fixed SQL: ${BUSINESS_QUESTIONS.join(", ")}. Use this when the user asks about sales, revenue, customers or products.`,
+      inputSchema: z.object({question: z.enum(BUSINESS_QUESTIONS).describe("The business question to answer"),}),
+    }, async ({ question }) => {
       await runMigrations(env.NEON_URL);
       await seedSampleData(env.NEON_URL, ctx.tenantId);
       const rows = await runBusinessQuestion(sql, ctx.tenantId, question);
       const text = JSON.stringify(rows, null, 2);
       return { content: [{ type: "text" as const, text }], structuredContent: { question, rows } };
-    }
-  );
+    });
 
-  server.tool(
-    "compare_designs",
-    "Compare the flat (denormalized) design against the normalized 3NF design for a business question. Use this to explain why normalization matters.",
-    {
-      question: z.enum(["top_products", "best_customers", "revenue_by_category"]).describe("The question to compare"),
-    },
-    { readOnlyHint: true },
-    async ({ question }) => {
+  server.registerTool("compare_designs", {
+      description: "Compare the flat (denormalized) design against the normalized 3NF design for a business question. Use this to explain why normalization matters.",
+      inputSchema: z.object({question: z.enum(["top_products", "best_customers", "revenue_by_category"]).describe("The question to compare"),}),
+    }, async ({ question }) => {
       await runMigrations(env.NEON_URL);
       await seedSampleData(env.NEON_URL, ctx.tenantId);
       const normalized = await runBusinessQuestion(sql, ctx.tenantId, question);
@@ -207,14 +195,13 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
 ${JSON.stringify(normalized, null, 2)}
       `.trim();
       return { content: [{ type: "text" as const, text: explanation }], structuredContent: { question, normalized } };
-    }
-  );
+    });
 
   return server;
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const baseUrl = `${url.protocol}//${url.host}`;
 
@@ -328,13 +315,7 @@ export default {
           },
         });
       }
-      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      const server = buildMcpServer(env, userCtx);
-      await server.connect(transport);
-      const response = await transport.handleRequest(request);
-      const newHeaders = new Headers(response.headers);
-      newHeaders.set("Access-Control-Allow-Origin", "*");
-      return new Response(response.body, { status: response.status, headers: newHeaders });
+      return createMcpHandler(() => buildMcpServer(env, userCtx))(request, env, ctx);
     }
 
     return new Response("Not found", { status: 404 });

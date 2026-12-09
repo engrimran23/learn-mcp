@@ -1,5 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 
 function buildServer(): McpServer {
@@ -8,23 +8,24 @@ function buildServer(): McpServer {
     version: "0.1.0",
   });
 
-  server.tool(
+  server.registerTool(
     "greet",
-    "Returns a friendly greeting for the given name.",
-    { name: z.string().min(1).describe("The name to greet") },
+    {
+      description: "Returns a friendly greeting for the given name.",
+      inputSchema: z.object({ name: z.string().min(1).describe("The name to greet") }),
+    },
     async ({ name }) => ({
       content: [{ type: "text" as const, text: `Hello, ${name}! Welcome to Stockroom's MCP server.` }],
     })
   );
 
-  server.tool(
+  server.registerTool(
     "get_time",
-    "Returns the current date and time, optionally in a given IANA timezone.",
     {
-      timezone: z
-        .string()
-        .optional()
-        .describe("IANA timezone name, e.g. Asia/Karachi. Defaults to UTC."),
+      description: "Returns the current date and time, optionally in a given IANA timezone.",
+      inputSchema: z.object({
+        timezone: z.string().optional().describe("IANA timezone name, e.g. Asia/Karachi. Defaults to UTC."),
+      }),
     },
     async ({ timezone }) => {
       const tz = timezone ?? "UTC";
@@ -43,12 +44,7 @@ function buildServer(): McpServer {
         return { content: [{ type: "text" as const, text: formatted }] };
       } catch {
         return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Invalid timezone "${tz}". Using UTC: ${now.toISOString()}`,
-            },
-          ],
+          content: [{ type: "text" as const, text: `Invalid timezone "${tz}". Using UTC: ${now.toISOString()}` }],
         };
       }
     }
@@ -57,20 +53,12 @@ function buildServer(): McpServer {
   return server;
 }
 
+const mcpHandler = createMcpHandler(buildServer);
+
 export default {
-  async fetch(request: Request): Promise<Response> {
+  fetch(request: Request, env: unknown, ctx: ExecutionContext): Response | Promise<Response> {
     const url = new URL(request.url);
-
-    if (url.pathname !== "/mcp") {
-      return new Response("Not found", { status: 404 });
-    }
-
-    // A fresh server and transport are created for every request — stateless mode.
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-    const server = buildServer();
-    await server.connect(transport);
-    return transport.handleRequest(request);
+    if (url.pathname !== "/mcp") return new Response("Not found", { status: 404 });
+    return mcpHandler(request, env, ctx);
   },
 };

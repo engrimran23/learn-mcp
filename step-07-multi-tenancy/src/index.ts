@@ -1,5 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+﻿import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import postgres from "postgres";
 import {
@@ -91,13 +91,19 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
   const connStr = env.HYPERDRIVE?.connectionString ?? env.NEON_URL;
   const sql = postgres(connStr, { max: 1, fetch_types: false });
 
-  server.tool("list_my_companies","List the companies you belong to. Reconnect to work in a different company.",{},{ readOnlyHint: true },async () => {
+  server.registerTool("list_my_companies", {
+      description: "List the companies you belong to. Reconnect to work in a different company.",
+      inputSchema: z.object({}),
+    }, async () => {
     const tenant = await getTenantById(env.DB, ctx.orgId);
     const result = [{ org_id: ctx.orgId, name: tenant?.name ?? ctx.orgId, tier: ctx.tier, your_role: ctx.role }];
     return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: { companies: result } };
   });
 
-  server.tool("get_company_settings","Get this company's settings: currency, fiscal year start and sales threshold.",{},{ readOnlyHint: true },async () => {
+  server.registerTool("get_company_settings", {
+      description: "Get this company's settings: currency, fiscal year start and sales threshold.",
+      inputSchema: z.object({}),
+    }, async () => {
     const settings = await forTenant(sql, ctx.orgId, async (tx) => {
       const rows = await tx`SELECT * FROM company_settings WHERE org_id = ${ctx.orgId}`;
       if (rows.length === 0) {
@@ -109,7 +115,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     return { content: [{ type: "text" as const, text: JSON.stringify(settings, null, 2) }], structuredContent: settings as Record<string, unknown> };
   });
 
-  server.tool("update_company_settings","Update this company's settings. Admin only.",{ currency: z.string().length(3).optional(), fiscal_year_start: z.number().int().min(1).max(12).optional(), sales_threshold: z.number().positive().optional() },{ readOnlyHint: false },async ({ currency, fiscal_year_start, sales_threshold }) => {
+  server.registerTool("update_company_settings", {
+      description: "Update this company's settings. Admin only.",
+      inputSchema: z.object({ currency: z.string().length(3).optional(), fiscal_year_start: z.number().int().min(1).max(12).optional(), sales_threshold: z.number().positive().optional() }),
+    }, async ({ currency, fiscal_year_start, sales_threshold }) => {
     if (ctx.role !== "admin") throw new Error("Only admins can update company settings.");
     await forTenant(sql, ctx.orgId, async (tx) => {
       await tx`INSERT INTO company_settings (org_id, currency, fiscal_year_start, sales_threshold) VALUES (${ctx.orgId}, ${currency ?? "PKR"}, ${fiscal_year_start ?? 1}, ${sales_threshold ?? 100000}) ON CONFLICT (org_id) DO UPDATE SET currency = COALESCE(${currency ?? null}, company_settings.currency), fiscal_year_start = COALESCE(${fiscal_year_start ?? null}, company_settings.fiscal_year_start), sales_threshold = COALESCE(${sales_threshold ?? null}, company_settings.sales_threshold)`;
@@ -117,13 +126,19 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     return { content: [{ type: "text" as const, text: "Settings updated." }], structuredContent: { updated: true } };
   });
 
-  server.tool("list_members","List all active members of this company.",{},{ readOnlyHint: true },async () => {
+  server.registerTool("list_members", {
+      description: "List all active members of this company.",
+      inputSchema: z.object({}),
+    }, async () => {
     const members = await getTenantMembers(env.DB, ctx.orgId);
     const result = members.map(m => ({ user_id: m.id, email: m.email, role: m.role }));
     return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: { members: result } };
   });
 
-  server.tool("invite_member","Add a new member by email. Admin only. Returns a temporary password.",{ email: z.string().email() },{ readOnlyHint: false },async ({ email }) => {
+  server.registerTool("invite_member", {
+      description: "Add a new member by email. Admin only. Returns a temporary password.",
+      inputSchema: z.object({ email: z.string().email() }),
+    }, async ({ email }) => {
     if (ctx.role !== "admin") throw new Error("Only admins can invite members.");
     const existing = await getUserByEmail(env.DB, email);
     if (existing) throw new Error("A user with that email already exists.");
@@ -133,7 +148,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     return { content: [{ type: "text" as const, text: `Member invited: ${email}. Temporary password: ${tempPassword}` }], structuredContent: { email, user_id: userId, temp_password: tempPassword } };
   });
 
-  server.tool("remove_member","Remove a member from this company. Admin only. Access revoked on their next request.",{ user_id: z.string().describe("From list_members") },{ readOnlyHint: false },async ({ user_id }) => {
+  server.registerTool("remove_member", {
+      description: "Remove a member from this company. Admin only. Access revoked on their next request.",
+      inputSchema: z.object({ user_id: z.string().describe("From list_members") }),
+    }, async ({ user_id }) => {
     if (ctx.role !== "admin") throw new Error("Only admins can remove members.");
     if (user_id === ctx.userId) throw new Error("You cannot remove yourself.");
     const removed = await removeMember(env.DB, user_id, ctx.orgId);
@@ -141,17 +159,26 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     return { content: [{ type: "text" as const, text: `Member ${user_id} removed.` }], structuredContent: { removed: true, user_id } };
   });
 
-  server.tool("describe_schema","Describe the sales schema and multi-tenancy architecture.",{},{ readOnlyHint: true },async () => {
+  server.registerTool("describe_schema", {
+      description: "Describe the sales schema and multi-tenancy architecture.",
+      inputSchema: z.object({}),
+    }, async () => {
     const text = "Shared-schema multi-tenancy with RLS. Tenant context (orgId, role, tier) from token only. forTenant() sets app.tenant_id per transaction. Helpers: tenantKey(), tenantObjectName(). Tools: list_my_companies, get/update_company_settings, list/invite/remove_member, list_orders, get_sales_summary, create_order, answer_business_question.";
     return { content: [{ type: "text" as const, text }], structuredContent: { description: text } };
   });
 
-  server.tool("answer_business_question",`Answer one of: ${BUSINESS_QUESTIONS.join(", ")}.`,{ question: z.enum(BUSINESS_QUESTIONS) },{ readOnlyHint: true },async ({ question }) => {
+  server.registerTool("answer_business_question", {
+      description: `Answer one of: ${BUSINESS_QUESTIONS.join(", ")}.`,
+      inputSchema: z.object({ question: z.enum(BUSINESS_QUESTIONS) }),
+    }, async ({ question }) => {
     const rows = await forTenant(sql, ctx.orgId, async (tx) => { await ensureSeedData(tx, ctx.orgId); return runBusinessQuestion(tx, ctx.orgId, question); });
     return { content: [{ type: "text" as const, text: JSON.stringify(rows, null, 2) }], structuredContent: { question, rows } };
   });
 
-  server.tool("list_orders","List orders with cursor pagination and optional filters.",{ limit: z.number().int().min(1).max(50).default(20), cursor: z.number().int().optional(), customer_name: z.string().optional(), product_name: z.string().optional(), date_from: z.string().optional(), date_to: z.string().optional() },{ readOnlyHint: true },async ({ limit, cursor, customer_name, product_name, date_from, date_to }) => {
+  server.registerTool("list_orders", {
+      description: "List orders with cursor pagination and optional filters.",
+      inputSchema: z.object({ limit: z.number().int().min(1).max(50).default(20), cursor: z.number().int().optional(), customer_name: z.string().optional(), product_name: z.string().optional(), date_from: z.string().optional(), date_to: z.string().optional() }),
+    }, async ({ limit, cursor, customer_name, product_name, date_from, date_to }) => {
     const rows = await forTenant(sql, ctx.orgId, async (tx) => {
       await ensureSeedData(tx, ctx.orgId);
       return tx`SELECT o.id, o.order_date::text, c.name AS customer, c.city, COUNT(oi.id)::int AS item_count, SUM(oi.quantity*oi.unit_price_at_sale) AS total FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN order_items oi ON oi.order_id=o.id WHERE o.org_id=${ctx.orgId} ${cursor ? tx`AND o.id > ${cursor}` : tx``} ${customer_name ? tx`AND c.name ILIKE ${"%" + customer_name + "%"}` : tx``} ${date_from ? tx`AND o.order_date >= ${date_from}::date` : tx``} ${date_to ? tx`AND o.order_date <= ${date_to}::date` : tx``} ${product_name ? tx`AND EXISTS (SELECT 1 FROM order_items oi2 JOIN products p ON p.id=oi2.product_id WHERE oi2.order_id=o.id AND p.name ILIKE ${"%" + product_name + "%"})` : tx``} GROUP BY o.id,o.order_date,c.name,c.city ORDER BY o.id LIMIT ${limit + 1}`;
@@ -162,7 +189,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: result };
   });
 
-  server.tool("get_sales_summary","Sales totals by month, product or customer.",{ group_by: z.enum(["month","product","customer"]) },{ readOnlyHint: true },async ({ group_by }) => {
+  server.registerTool("get_sales_summary", {
+      description: "Sales totals by month, product or customer.",
+      inputSchema: z.object({ group_by: z.enum(["month","product","customer"]) }),
+    }, async ({ group_by }) => {
     const rows = await forTenant(sql, ctx.orgId, async (tx) => {
       await ensureSeedData(tx, ctx.orgId);
       if (group_by === "month") return tx`SELECT TO_CHAR(o.order_date,'YYYY-MM') AS period, COUNT(DISTINCT o.id)::int AS orders, SUM(oi.quantity*oi.unit_price_at_sale) AS revenue FROM orders o JOIN order_items oi ON oi.order_id=o.id WHERE o.org_id=${ctx.orgId} GROUP BY period ORDER BY period DESC LIMIT 24`;
@@ -172,7 +202,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     return { content: [{ type: "text" as const, text: JSON.stringify({ group_by, rows }, null, 2) }], structuredContent: { group_by, rows } };
   });
 
-  server.tool("create_order","Create an order in one transaction. Copies current product price.",{ customer_email: z.string().email(), order_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), items: z.array(z.object({ product_id: z.number().int().positive(), quantity: z.number().int().min(1) })).min(1) },{ readOnlyHint: false },async ({ customer_email, order_date, items }) => {
+  server.registerTool("create_order", {
+      description: "Create an order in one transaction. Copies current product price.",
+      inputSchema: z.object({customer_email: z.string().email(), order_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), items: z.array(z.object({ product_id: z.number().int().positive(), quantity: z.number().int().min(1) })).min(1)}),
+    }, async ({ customer_email, order_date, items }) => {
     const result = await forTenant(sql, ctx.orgId, async (tx) => {
       const [customer] = await tx`SELECT id FROM customers WHERE email=${customer_email} AND org_id=${ctx.orgId}`;
       if (!customer) throw new Error("Customer not found.");
@@ -192,7 +225,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const baseUrl = `${url.protocol}//${url.host}`;
     try { await migrate(env.DB); } catch { /* already migrated */ }
@@ -277,13 +310,7 @@ export default {
     if (url.pathname === "/mcp") {
       const tenantCtx = await resolveTenant(request, env);
       if (!tenantCtx) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "Content-Type": "application/json", "WWW-Authenticate": `Bearer realm="${baseUrl}"`, "Link": `<${baseUrl}/.well-known/oauth-authorization-server>; rel="oauth-authorization-server"`, "Access-Control-Allow-Origin": "*" } });
-      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      const server = buildMcpServer(env, tenantCtx);
-      await server.connect(transport);
-      const response = await transport.handleRequest(request);
-      const newHeaders = new Headers(response.headers);
-      newHeaders.set("Access-Control-Allow-Origin", "*");
-      return new Response(response.body, { status: response.status, headers: newHeaders });
+      return createMcpHandler(() => buildMcpServer(env, tenantCtx))(request, env, ctx);
     }
 
     return new Response("Not found", { status: 404 });

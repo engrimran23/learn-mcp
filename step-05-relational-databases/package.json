@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "learn-mcp-step-05",
   "version": "0.1.0",
   "private": true,
@@ -8,11 +8,12 @@
     "typecheck": "wrangler types && tsc"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@neondatabase/serverless": "^1.2.2",
+    "agents": "^0.35.1",
     "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

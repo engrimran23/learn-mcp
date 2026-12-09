@@ -1,11 +1,11 @@
-// Stockroom Inventory — Capstone MCP App (Step 21)
+﻿// Stockroom Inventory — Capstone MCP App (Step 21)
 // AI-native inventory and purchasing for small distributors and retailers.
 // Core: tools, auth, RLS, widgets, security, pricing.
 // Extra 1: Durable Objects (draft purchase orders per user).
 // Extra 2: Queues (bulk supplier price-list import, non-blocking).
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import postgres from "postgres";
 import {
@@ -174,23 +174,22 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
   const sql = postgres(connStr, { max: 1, fetch_types: false });
 
   // ── MCP Apps: register ui:// resources so clients can render widgets ───────
-  server.resource("inventory-dashboard", "ui://inventory-dashboard", { mimeType: "text/html", description: "Inventory KPI dashboard: SKUs, low-stock count, total value and open POs" }, async (uri) => ({
+  server.registerResource("inventory-dashboard", "ui://inventory-dashboard", { mimeType: "text/html", description: "Inventory KPI dashboard: SKUs, low-stock count, total value and open POs" }, async (uri) => ({
     contents: [{ uri: uri.href, mimeType: "text/html", text: inventoryDashboardHtml as string }],
   }));
-  server.resource("stock-table", "ui://stock-table", { mimeType: "text/html", description: "Stock levels table with reorder status" }, async (uri) => ({
+  server.registerResource("stock-table", "ui://stock-table", { mimeType: "text/html", description: "Stock levels table with reorder status" }, async (uri) => ({
     contents: [{ uri: uri.href, mimeType: "text/html", text: stockTableHtml as string }],
   }));
-  server.resource("po-card", "ui://po-card", { mimeType: "text/html", description: "Purchase order detail card with line items" }, async (uri) => ({
+  server.registerResource("po-card", "ui://po-card", { mimeType: "text/html", description: "Purchase order detail card with line items" }, async (uri) => ({
     contents: [{ uri: uri.href, mimeType: "text/html", text: poCardHtml as string }],
   }));
 
   // ── Dashboard (Core: screens in chat) ─────────────────────────────────────
 
-  server.tool("get_inventory_dashboard",
-    "Show a visual KPI dashboard: total SKUs, low-stock items, total stock value and open purchase orders. Use this when the user asks 'how is our stock?', 'show inventory overview', 'dashboard' or 'what do we have?'.",
-    {},
-    { readOnlyHint: true },
-    async () => {
+  server.registerTool("get_inventory_dashboard", {
+      description: "Show a visual KPI dashboard: total SKUs, low-stock items, total stock value and open purchase orders. Use this when the user asks 'how is our stock?', 'show inventory overview', 'dashboard' or 'what do we have?'.",
+      inputSchema: z.object({}),
+    }, async () => {
       const data = await forTenant(sql, ctx.orgId, async (tx) => {
         await ensureSeedData(tx, ctx.orgId);
         const [summary] = await tx`SELECT COUNT(*)::int AS total_skus, SUM(CASE WHEN current_stock <= reorder_level THEN 1 ELSE 0 END)::int AS low_stock_count, COALESCE(SUM(stock_value), 0)::numeric AS total_value FROM inv_stock_levels WHERE org_id = ${ctx.orgId}`;
@@ -210,11 +209,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 
   // ── Stock levels (Core: screens in chat) ───────────────────────────────────
 
-  server.tool("get_stock_levels",
-    "Show a table of all products with current stock quantity, reorder level and status (OK or Low). Use this when the user wants to browse inventory, check what is running low, or see all stock.",
-    { show_low_only: z.boolean().default(false).describe("Show only products at or below reorder level") },
-    { readOnlyHint: true },
-    async ({ show_low_only }) => {
+  server.registerTool("get_stock_levels", {
+      description: "Show a table of all products with current stock quantity, reorder level and status (OK or Low). Use this when the user wants to browse inventory, check what is running low, or see all stock.",
+      inputSchema: z.object({ show_low_only: z.boolean().default(false).describe("Show only products at or below reorder level") }),
+    }, async ({ show_low_only }) => {
       const products = await forTenant(sql, ctx.orgId, async (tx) => {
         await ensureSeedData(tx, ctx.orgId);
         return show_low_only
@@ -235,16 +233,15 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 
   // ── Stock movement (Core: business data) ──────────────────────────────────
 
-  server.tool("add_stock_movement",
-    "Record a stock quantity change: receive goods in, record consumption/use, or make a manual adjustment. Use when stock arrives, is used, or the count needs correcting.",
-    {
+  server.registerTool("add_stock_movement", {
+      description: "Record a stock quantity change: receive goods in, record consumption/use, or make a manual adjustment. Use when stock arrives, is used, or the count needs correcting.",
+      inputSchema: z.object({
       product_id: z.number().int().positive().describe("Product ID from get_stock_levels"),
       quantity: z.number().int().describe("Units to add (positive) or remove (negative)"),
       movement_type: z.enum(["receive", "use", "adjustment"]),
       reference: z.string().max(200).optional().describe("PO number, invoice number or note"),
-    },
-    { readOnlyHint: false },
-    async ({ product_id, quantity, movement_type, reference }) => {
+    }),
+    }, async ({ product_id, quantity, movement_type, reference }) => {
       await checkRateLimit(userState);
       const result = await forTenant(sql, ctx.orgId, async (tx) => {
         const [product] = await tx`SELECT id, name FROM inv_products WHERE id = ${product_id} AND org_id = ${ctx.orgId}`;
@@ -260,11 +257,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 
   // ── Suppliers (Core: business data) ───────────────────────────────────────
 
-  server.tool("list_suppliers",
-    "List all suppliers with contact details and payment terms.",
-    {},
-    { readOnlyHint: true },
-    async () => {
+  server.registerTool("list_suppliers", {
+      description: "List all suppliers with contact details and payment terms.",
+      inputSchema: z.object({}),
+    }, async () => {
       const suppliers = await forTenant(sql, ctx.orgId, async (tx) => {
         await ensureSeedData(tx, ctx.orgId);
         return tx`SELECT id, name, email, phone, terms FROM inv_suppliers WHERE org_id = ${ctx.orgId} ORDER BY name`;
@@ -275,11 +271,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 
   // ── Purchase orders (Core: business data + screens) ────────────────────────
 
-  server.tool("list_purchase_orders",
-    "List purchase orders filtered by status. Use when the user wants to see what was ordered, what is in transit, or what has been received.",
-    { status: z.enum(["draft","sent","received","cancelled","all"]).default("all") },
-    { readOnlyHint: true },
-    async ({ status }) => {
+  server.registerTool("list_purchase_orders", {
+      description: "List purchase orders filtered by status. Use when the user wants to see what was ordered, what is in transit, or what has been received.",
+      inputSchema: z.object({ status: z.enum(["draft","sent","received","cancelled","all"]).default("all") }),
+    }, async ({ status }) => {
       const orders = await forTenant(sql, ctx.orgId, async (tx) => {
         return status === "all"
           ? tx`SELECT po.id, s.name AS supplier_name, po.status, po.created_at::text, po.expected_delivery::text FROM inv_purchase_orders po JOIN inv_suppliers s ON s.id = po.supplier_id WHERE po.org_id = ${ctx.orgId} ORDER BY po.created_at DESC LIMIT 20`
@@ -289,11 +284,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     }
   );
 
-  server.tool("get_purchase_order",
-    "Show one purchase order with its line items as a visual card widget. Use when the user asks to see PO details.",
-    { po_id: z.number().int().positive() },
-    { readOnlyHint: true },
-    async ({ po_id }) => {
+  server.registerTool("get_purchase_order", {
+      description: "Show one purchase order with its line items as a visual card widget. Use when the user asks to see PO details.",
+      inputSchema: z.object({ po_id: z.number().int().positive() }),
+    }, async ({ po_id }) => {
       const data = await forTenant(sql, ctx.orgId, async (tx) => {
         const [po] = await tx`SELECT po.id, s.name AS supplier_name, po.status, po.created_at::text, po.expected_delivery::text, po.notes FROM inv_purchase_orders po JOIN inv_suppliers s ON s.id = po.supplier_id WHERE po.id = ${po_id} AND po.org_id = ${ctx.orgId}`;
         if (!po) throw new Error("Purchase order not found.");
@@ -311,16 +305,13 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     }
   );
 
-  server.tool("create_purchase_order",
-    "Create a purchase order for a supplier with one or more line items. For building a PO over multiple messages, use add_to_draft_po instead.",
-    {
-      supplier_id: z.number().int().positive(),
+  server.registerTool("create_purchase_order", {
+      description: "Create a purchase order for a supplier with one or more line items. For building a PO over multiple messages, use add_to_draft_po instead.",
+      inputSchema: z.object({supplier_id: z.number().int().positive(),
       expected_delivery: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       notes: z.string().max(500).optional(),
-      items: z.array(z.object({ product_id: z.number().int().positive(), qty_ordered: z.number().int().min(1), unit_cost: z.number().positive() })).min(1),
-    },
-    { readOnlyHint: false },
-    async ({ supplier_id, expected_delivery, notes, items }) => {
+      items: z.array(z.object({ product_id: z.number().int().positive(), qty_ordered: z.number().int().min(1), unit_cost: z.number().positive() })).min(1),}),
+    }, async ({ supplier_id, expected_delivery, notes, items }) => {
       await checkRateLimit(userState);
       const result = await forTenant(sql, ctx.orgId, async (tx) => {
         const [supplier] = await tx`SELECT id FROM inv_suppliers WHERE id = ${supplier_id} AND org_id = ${ctx.orgId}`;
@@ -336,19 +327,17 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
       });
       auditLog(ctx, "create_purchase_order", "ok", `po_id=${result.po_id}`);
       return { content: [{ type: "text" as const, text: `PO #${result.po_id} created with ${result.item_count} items. Total: PKR ${result.total.toLocaleString()}.` }], structuredContent: result };
-    }
-  );
+    });
 
-  server.tool("update_po_status",
-    "Update a purchase order status. When marking received, stock is automatically updated. Cancellation requires HMAC-signed confirmation (call once to get the token, then again to confirm).",
-    {
+  server.registerTool("update_po_status", {
+      description: "Update a purchase order status. When marking received, stock is automatically updated. Cancellation requires HMAC-signed confirmation (call once to get the token, then again to confirm).",
+      inputSchema: z.object({
       po_id: z.number().int().positive(),
       status: z.enum(["sent","received","cancelled"]),
       confirm_po_id: z.number().int().positive().optional(),
       request_state: z.string().optional(),
-    },
-    { readOnlyHint: false },
-    async ({ po_id, status, confirm_po_id, request_state }) => {
+    }),
+    }, async ({ po_id, status, confirm_po_id, request_state }) => {
       await checkRateLimit(userState);
       if (status === "cancelled") {
         if (!confirm_po_id || !request_state) {
@@ -381,40 +370,41 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 
   // ── Extra 1: Draft PO via Durable Object ──────────────────────────────────
 
-  server.tool("add_to_draft_po",
-    "Add an item to your draft purchase order. Set the supplier and delivery date first, then add products one at a time. Submit when done. Extra: uses a Durable Object so the draft persists across messages.",
-    {
-      supplier_id: z.number().int().positive().optional().describe("Set supplier once"),
+  server.registerTool("add_to_draft_po", {
+      description: "Add an item to your draft purchase order. Set the supplier and delivery date first, then add products one at a time. Submit when done. Extra: uses a Durable Object so the draft persists across messages.",
+      inputSchema: z.object({supplier_id: z.number().int().positive().optional().describe("Set supplier once"),
       expected_delivery: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       product_id: z.number().int().positive().optional(),
-      qty: z.number().int().min(1).optional().default(1),
-    },
-    { readOnlyHint: false },
-    async ({ supplier_id, expected_delivery, product_id, qty }) => {
+      qty: z.number().int().min(1).optional().default(1),}),
+    }, async ({ supplier_id, expected_delivery, product_id, qty }) => {
       await checkRateLimit(userState);
       const item = product_id != null ? { product_id, quantity: qty ?? 1 } : undefined;
       const result = await callUserState(userState, { action: "addToDraft", customer_email: supplier_id ? String(supplier_id) : undefined, order_date: expected_delivery, item });
       return { content: [{ type: "text" as const, text: `Draft PO updated.\n${JSON.stringify(result.draft, null, 2)}` }], structuredContent: { draft: result.draft } };
-    }
-  );
+    });
 
-  server.tool("view_draft_po", "Show the current draft purchase order.", {}, { readOnlyHint: true }, async () => {
+  server.registerTool("view_draft_po", {
+      description: "Show the current draft purchase order.",
+      inputSchema: z.object({}),
+    }, async () => {
     const result = await callUserState(userState, { action: "viewDraft" });
     if (!result.draft) return { content: [{ type: "text" as const, text: "No draft PO. Use add_to_draft_po to start one." }], structuredContent: { draft: null } };
     return { content: [{ type: "text" as const, text: JSON.stringify(result.draft, null, 2) }], structuredContent: { draft: result.draft } };
   });
 
-  server.tool("clear_draft_po", "Discard the current draft purchase order without submitting.", {}, { readOnlyHint: false }, async () => {
+  server.registerTool("clear_draft_po", {
+      description: "Discard the current draft purchase order without submitting.",
+      inputSchema: z.object({}),
+    }, async () => {
     await checkRateLimit(userState);
     await callUserState(userState, { action: "clearDraft" });
     return { content: [{ type: "text" as const, text: "Draft PO cleared." }], structuredContent: { cleared: true } };
   });
 
-  server.tool("submit_draft_po",
-    "Submit the current draft purchase order as a real PO.",
-    { notes: z.string().max(500).optional() },
-    { readOnlyHint: false },
-    async ({ notes }) => {
+  server.registerTool("submit_draft_po", {
+      description: "Submit the current draft purchase order as a real PO.",
+      inputSchema: z.object({ notes: z.string().max(500).optional() }),
+    }, async ({ notes }) => {
       await checkRateLimit(userState);
       const { draft } = await callUserState(userState, { action: "submitDraft" });
       if (!draft || !draft.items || draft.items.length === 0) throw new Error("Draft PO is empty. Use add_to_draft_po to add items first.");
@@ -438,14 +428,13 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 
   // ── Extra 2: Bulk price import via Queue ───────────────────────────────────
 
-  server.tool("import_price_list",
-    "Import a supplier price list from CSV in the background. CSV header must be: sku,unit_cost. Returns import ID immediately — check progress with get_import_status. Extra: uses Cloudflare Queues so a large import never blocks a tool call.",
-    {
+  server.registerTool("import_price_list", {
+      description: "Import a supplier price list from CSV in the background. CSV header must be: sku,unit_cost. Returns import ID immediately — check progress with get_import_status. Extra: uses Cloudflare Queues so a large import never blocks a tool call.",
+      inputSchema: z.object({
       csv: z.string().max(100_000).describe("CSV text with header: sku,unit_cost"),
       supplier_id: z.number().int().positive().optional().describe("Link updated products to this supplier"),
-    },
-    { readOnlyHint: false },
-    async ({ csv, supplier_id }) => {
+    }),
+    }, async ({ csv, supplier_id }) => {
       await checkRateLimit(userState);
       const lines = csv.split("\n").map(l => l.trim()).filter(l => l.length > 0);
       if (lines.length < 2) throw new Error("CSV must have a header and at least one data row.");
@@ -469,11 +458,10 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     }
   );
 
-  server.tool("get_import_status",
-    "Check the status of a price list import job.",
-    { import_id: z.string() },
-    { readOnlyHint: true },
-    async ({ import_id }) => {
+  server.registerTool("get_import_status", {
+      description: "Check the status of a price list import job.",
+      inputSchema: z.object({ import_id: z.string() }),
+    }, async ({ import_id }) => {
       const result = await forTenant(sql, ctx.orgId, async (tx) => {
         const [imp] = await tx`SELECT id, status, total_rows, done_rows, failed_rows, created_at, finished_at FROM inv_price_imports WHERE id = ${import_id} AND org_id = ${ctx.orgId}`;
         if (!imp) throw new Error("Import not found.");
@@ -486,20 +474,26 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 
   // ── Company / billing ──────────────────────────────────────────────────────
 
-  server.tool("list_my_companies", "Show which company you are signed into and your role.", {}, { readOnlyHint: true }, async () => {
+  server.registerTool("list_my_companies", {
+      description: "Show which company you are signed into and your role.",
+      inputSchema: z.object({}),
+    }, async () => {
     const tenant = await getTenantById(env.DB, ctx.orgId);
     return { content: [{ type: "text" as const, text: JSON.stringify([{ org_id: ctx.orgId, name: tenant?.name ?? ctx.orgId, role: ctx.role }], null, 2) }], structuredContent: { org_id: ctx.orgId, name: tenant?.name, role: ctx.role } };
   });
 
-  server.tool("list_members", "List active members of this company.", {}, { readOnlyHint: true }, async () => {
+  server.registerTool("list_members", {
+      description: "List active members of this company.",
+      inputSchema: z.object({}),
+    }, async () => {
     const members = await getTenantMembers(env.DB, ctx.orgId);
     return { content: [{ type: "text" as const, text: JSON.stringify(members.map(m => ({ id: m.id, email: m.email, role: m.role })), null, 2) }], structuredContent: { members } };
   });
 
-  server.tool("get_my_plan",
-    "Show this company's billing plan and monthly tool-call usage.",
-    {}, { readOnlyHint: true },
-    async () => {
+  server.registerTool("get_my_plan", {
+      description: "Show this company's billing plan and monthly tool-call usage.",
+      inputSchema: z.object({}),
+    }, async () => {
       const plan_name = await getCompanyPlan(sql, ctx.orgId);
       const plan = PLANS[plan_name];
       const stub = getCompanyUsage(env, ctx.orgId);
@@ -515,7 +509,7 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
 // ── Worker fetch handler ───────────────────────────────────────────────────────
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const baseUrl = `${url.protocol}//${url.host}`;
     try { await migrate(env.DB); } catch { /* already migrated */ }
@@ -615,13 +609,7 @@ export default {
     if (url.pathname === "/mcp") {
       const tenantCtx = await resolveTenant(request, env);
       if (!tenantCtx) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "Content-Type": "application/json", "WWW-Authenticate": `Bearer realm="${baseUrl}"`, "Link": `<${baseUrl}/.well-known/oauth-authorization-server>; rel="oauth-authorization-server"`, "Access-Control-Allow-Origin": "*" } });
-      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      const server = buildMcpServer(env, tenantCtx);
-      await server.connect(transport);
-      const response = await transport.handleRequest(request);
-      const newHeaders = new Headers(response.headers);
-      newHeaders.set("Access-Control-Allow-Origin", "*");
-      return new Response(response.body, { status: response.status, headers: newHeaders });
+      return createMcpHandler(() => buildMcpServer(env, tenantCtx))(request, env, ctx);
     }
 
     return new Response("Not found", { status: 404 });

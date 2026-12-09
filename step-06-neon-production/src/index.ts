@@ -1,5 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+﻿import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import postgres from "postgres";
 import {
@@ -57,9 +57,9 @@ async function ensureSeedData(tx: postgres.TransactionSql, tenantId: string) {
     ON CONFLICT DO NOTHING`;
 
   const cats = await tx`SELECT id, name FROM categories`;
-  const elec = cats.find((c: { id: number; name: string }) => c.name === "Electronics")!;
-  const furn = cats.find((c: { id: number; name: string }) => c.name === "Furniture")!;
-  const stat = cats.find((c: { id: number; name: string }) => c.name === "Stationery")!;
+  const elec = cats.find((c: any) => c.name === "Electronics")!;
+  const furn = cats.find((c: any) => c.name === "Furniture")!;
+  const stat = cats.find((c: any) => c.name === "Stationery")!;
 
   await tx`INSERT INTO products (org_id, name, category_id, unit_price) VALUES
     (${tenantId}, 'Laptop', ${elec.id}, 85000),
@@ -74,15 +74,15 @@ async function ensureSeedData(tx: postgres.TransactionSql, tenantId: string) {
     (${tenantId}, 'Islamabad Corp', 'ahmed@islamabadcorp.com', 'Islamabad')`;
 
   const prods = await tx`SELECT id, name, unit_price FROM products`;
-  const laptop = prods.find((p: { id: number; name: string; unit_price: number }) => p.name === "Laptop")!;
-  const phone = prods.find((p: { id: number; name: string; unit_price: number }) => p.name === "Phone")!;
-  const chair = prods.find((p: { id: number; name: string; unit_price: number }) => p.name === "Office Chair")!;
-  const notebook = prods.find((p: { id: number; name: string; unit_price: number }) => p.name === "Notebook Pack")!;
+  const laptop = prods.find((p: any) => p.name === "Laptop")!;
+  const phone = prods.find((p: any) => p.name === "Phone")!;
+  const chair = prods.find((p: any) => p.name === "Office Chair")!;
+  const notebook = prods.find((p: any) => p.name === "Notebook Pack")!;
 
   const custs = await tx`SELECT id, name FROM customers`;
-  const karachi = custs.find((c: { id: number; name: string }) => c.name === "Karachi Foods")!;
-  const lahore = custs.find((c: { id: number; name: string }) => c.name === "Lahore Traders")!;
-  const islamabad = custs.find((c: { id: number; name: string }) => c.name === "Islamabad Corp")!;
+  const karachi = custs.find((c: any) => c.name === "Karachi Foods")!;
+  const lahore = custs.find((c: any) => c.name === "Lahore Traders")!;
+  const islamabad = custs.find((c: any) => c.name === "Islamabad Corp")!;
 
   const ords = await tx`
     INSERT INTO orders (org_id, customer_id, order_date) VALUES
@@ -182,12 +182,10 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
   const connStr = env.HYPERDRIVE?.connectionString ?? env.NEON_URL;
   const sql = postgres(connStr, { max: 1, fetch_types: false });
 
-  server.tool(
-    "describe_schema",
-    "Describe the sales database schema: tables, columns and how they relate. Use this when the user asks about the data structure.",
-    {},
-    { readOnlyHint: true },
-    async () => {
+  server.registerTool("describe_schema", {
+      description: "Describe the sales database schema: tables, columns and how they relate. Use this when the user asks about the data structure.",
+      inputSchema: z.object({}),
+    }, async () => {
       const schema = `
 # Sales Database Schema (3NF) — Step 06
 
@@ -214,30 +212,24 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
 - create_order inserts order and items in one transaction, copying current price
       `.trim();
       return { content: [{ type: "text" as const, text: schema }], structuredContent: { schema } };
-    }
-  );
+    });
 
-  server.tool(
-    "answer_business_question",
-    `Answer one of these named business questions using fixed SQL: ${BUSINESS_QUESTIONS.join(", ")}. Use this when the user asks about sales, revenue, customers or products.`,
-    { question: z.enum(BUSINESS_QUESTIONS).describe("The business question to answer") },
-    { readOnlyHint: true },
-    async ({ question }) => {
+  server.registerTool("answer_business_question", {
+      description: `Answer one of these named business questions using fixed SQL: ${BUSINESS_QUESTIONS.join(", ")}. Use this when the user asks about sales, revenue, customers or products.`,
+      inputSchema: z.object({question: z.enum(BUSINESS_QUESTIONS).describe("The business question to answer")}),
+    }, async ({ question }) => {
       const rows = await forTenant(sql, ctx.tenantId, async (tx) => {
         await ensureSeedData(tx, ctx.tenantId);
         return runBusinessQuestion(tx, ctx.tenantId, question);
       });
       const text = JSON.stringify(rows, null, 2);
       return { content: [{ type: "text" as const, text }], structuredContent: { question, rows } };
-    }
-  );
+    });
 
-  server.tool(
-    "compare_designs",
-    "Compare the flat (denormalized) design against the normalized 3NF design for a business question. Use this to explain why normalization matters.",
-    { question: z.enum(["top_products", "best_customers", "revenue_by_category"]) },
-    { readOnlyHint: true },
-    async ({ question }) => {
+  server.registerTool("compare_designs", {
+      description: "Compare the flat (denormalized) design against the normalized 3NF design for a business question. Use this to explain why normalization matters.",
+      inputSchema: z.object({question: z.enum(["top_products", "best_customers", "revenue_by_category"])}),
+    }, async ({ question }) => {
       const normalized = await forTenant(sql, ctx.tenantId, async (tx) => {
         await ensureSeedData(tx, ctx.tenantId);
         return runBusinessQuestion(tx, ctx.tenantId, question);
@@ -257,22 +249,17 @@ function buildMcpServer(env: Env, ctx: UserContext): McpServer {
 ${JSON.stringify(normalized, null, 2)}
       `.trim();
       return { content: [{ type: "text" as const, text: explanation }], structuredContent: { question, normalized } };
-    }
-  );
+    });
 
-  server.tool(
-    "list_orders",
-    "List orders with optional filters and cursor pagination. Returns up to 50 orders per page. Use cursor from previous response to get the next page.",
-    {
-      limit: z.number().int().min(1).max(50).default(20).describe("Orders per page (max 50)"),
+  server.registerTool("list_orders", {
+      description: "List orders with optional filters and cursor pagination. Returns up to 50 orders per page. Use cursor from previous response to get the next page.",
+      inputSchema: z.object({limit: z.number().int().min(1).max(50).default(20).describe("Orders per page (max 50)"),
       cursor: z.number().int().optional().describe("ID of the last order from the previous page"),
       customer_name: z.string().optional().describe("Filter by customer name (partial match)"),
       product_name: z.string().optional().describe("Filter by product name in the order (partial match)"),
       date_from: z.string().optional().describe("Filter orders from this date (YYYY-MM-DD)"),
-      date_to: z.string().optional().describe("Filter orders up to this date (YYYY-MM-DD)"),
-    },
-    { readOnlyHint: true },
-    async ({ limit, cursor, customer_name, product_name, date_from, date_to }) => {
+      date_to: z.string().optional().describe("Filter orders up to this date (YYYY-MM-DD)"),}),
+    }, async ({ limit, cursor, customer_name, product_name, date_from, date_to }) => {
       const rows = await forTenant(sql, ctx.tenantId, async (tx) => {
         await ensureSeedData(tx, ctx.tenantId);
         return tx`
@@ -303,15 +290,12 @@ ${JSON.stringify(normalized, null, 2)}
       const nextCursor = hasMore ? page[page.length - 1].id : null;
       const result = { orders: page, next_cursor: nextCursor, has_more: hasMore };
       return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: result };
-    }
-  );
+    });
 
-  server.tool(
-    "get_sales_summary",
-    "Get sales totals grouped by month, product, or customer. Returns a compact summary that fits the model context.",
-    { group_by: z.enum(["month", "product", "customer"]).describe("How to group the summary") },
-    { readOnlyHint: true },
-    async ({ group_by }) => {
+  server.registerTool("get_sales_summary", {
+      description: "Get sales totals grouped by month, product, or customer. Returns a compact summary that fits the model context.",
+      inputSchema: z.object({group_by: z.enum(["month", "product", "customer"]).describe("How to group the summary")}),
+    }, async ({ group_by }) => {
       const rows = await forTenant(sql, ctx.tenantId, async (tx) => {
         await ensureSeedData(tx, ctx.tenantId);
         if (group_by === "month") {
@@ -345,22 +329,17 @@ ${JSON.stringify(normalized, null, 2)}
       });
       const result = { group_by, rows };
       return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: result };
-    }
-  );
+    });
 
-  server.tool(
-    "create_order",
-    "Create a new order with line items. Copies current product price into unit_price_at_sale. Inserts order and items in one transaction.",
-    {
-      customer_email: z.string().email().describe("Email of an existing customer"),
+  server.registerTool("create_order", {
+      description: "Create a new order with line items. Copies current product price into unit_price_at_sale. Inserts order and items in one transaction.",
+      inputSchema: z.object({customer_email: z.string().email().describe("Email of an existing customer"),
       order_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD").describe("Order date"),
       items: z.array(z.object({
         product_id: z.number().int().positive().describe("Product ID"),
         quantity: z.number().int().min(1).describe("Quantity (minimum 1)"),
-      })).min(1).describe("Line items — at least one required"),
-    },
-    { readOnlyHint: false },
-    async ({ customer_email, order_date, items }) => {
+      })).min(1).describe("Line items — at least one required"),}),
+    }, async ({ customer_email, order_date, items }) => {
       const result = await forTenant(sql, ctx.tenantId, async (tx) => {
         const [customer] = await tx`
           SELECT id FROM customers
@@ -373,7 +352,7 @@ ${JSON.stringify(normalized, null, 2)}
           WHERE id = ANY(${productIds}) AND org_id = ${ctx.tenantId}`;
         if (products.length !== productIds.length) throw new Error("One or more products not found.");
 
-        const priceMap = new Map(products.map((p: { id: number; unit_price: number }) => [p.id, Number(p.unit_price)]));
+        const priceMap = new Map(products.map((c: any) => [p.id, Number(p.unit_price)]));
 
         const [order] = await tx`
           INSERT INTO orders (org_id, customer_id, order_date)
@@ -393,14 +372,13 @@ ${JSON.stringify(normalized, null, 2)}
 
       const text = `Order created: ID ${result.order_id}, ${result.item_count} item(s), total ${result.total}.`;
       return { content: [{ type: "text" as const, text }], structuredContent: result };
-    }
-  );
+    });
 
   return server;
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const baseUrl = `${url.protocol}//${url.host}`;
 
@@ -514,13 +492,7 @@ export default {
           },
         });
       }
-      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      const server = buildMcpServer(env, userCtx);
-      await server.connect(transport);
-      const response = await transport.handleRequest(request);
-      const newHeaders = new Headers(response.headers);
-      newHeaders.set("Access-Control-Allow-Origin", "*");
-      return new Response(response.body, { status: response.status, headers: newHeaders });
+      return createMcpHandler(() => buildMcpServer(env, userCtx))(request, env, ctx);
     }
 
     return new Response("Not found", { status: 404 });
