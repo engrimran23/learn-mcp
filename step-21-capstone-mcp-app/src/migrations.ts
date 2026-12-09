@@ -1,4 +1,4 @@
-import { neon } from "@neondatabase/serverless";
+﻿import { neon } from "@neondatabase/serverless";
 
 export async function runMigrations(neonUrl: string) {
   const sql = neon(neonUrl);
@@ -65,9 +65,9 @@ export async function seedSampleData(neonUrl: string, orgId: string) {
   await sql`INSERT INTO categories (org_id, name) VALUES (${orgId}, 'Electronics'), (${orgId}, 'Furniture'), (${orgId}, 'Stationery') ON CONFLICT DO NOTHING`;
 
   const cats = await sql`SELECT id, name FROM categories WHERE org_id = ${orgId}`;
-  const electronics = cats.find((c: {id: number, name: string}) => c.name === 'Electronics')!;
-  const furniture = cats.find((c: {id: number, name: string}) => c.name === 'Furniture')!;
-  const stationery = cats.find((c: {id: number, name: string}) => c.name === 'Stationery')!;
+  const electronics = cats.find((c: any) => c.name === 'Electronics')!;
+  const furniture = cats.find((c: any) => c.name === 'Furniture')!;
+  const stationery = cats.find((c: any) => c.name === 'Stationery')!;
 
   // Seed products
   await sql`INSERT INTO products (org_id, name, category_id, unit_price) VALUES
@@ -79,10 +79,10 @@ export async function seedSampleData(neonUrl: string, orgId: string) {
   `;
 
   const prods = await sql`SELECT id, name, unit_price FROM products WHERE org_id = ${orgId}`;
-  const laptop = prods.find((p: {id: number, name: string, unit_price: number}) => p.name === 'Laptop')!;
-  const phone = prods.find((p: {id: number, name: string, unit_price: number}) => p.name === 'Phone')!;
-  const chair = prods.find((p: {id: number, name: string, unit_price: number}) => p.name === 'Office Chair')!;
-  const notebook = prods.find((p: {id: number, name: string, unit_price: number}) => p.name === 'Notebook Pack')!;
+  const laptop = prods.find((p: any) => p.name === 'Laptop')!;
+  const phone = prods.find((p: any) => p.name === 'Phone')!;
+  const chair = prods.find((p: any) => p.name === 'Office Chair')!;
+  const notebook = prods.find((p: any) => p.name === 'Notebook Pack')!;
 
   // Seed customers
   await sql`INSERT INTO customers (org_id, name, email, city) VALUES
@@ -92,9 +92,9 @@ export async function seedSampleData(neonUrl: string, orgId: string) {
   `;
 
   const custs = await sql`SELECT id, name FROM customers WHERE org_id = ${orgId}`;
-  const karachi = custs.find((c: {id: number, name: string}) => c.name === 'Karachi Foods')!;
-  const lahore = custs.find((c: {id: number, name: string}) => c.name === 'Lahore Traders')!;
-  const islamabad = custs.find((c: {id: number, name: string}) => c.name === 'Islamabad Corp')!;
+  const karachi = custs.find((c: any) => c.name === 'Karachi Foods')!;
+  const lahore = custs.find((c: any) => c.name === 'Lahore Traders')!;
+  const islamabad = custs.find((c: any) => c.name === 'Islamabad Corp')!;
 
   // Seed orders
   await sql`INSERT INTO orders (org_id, customer_id, order_date) VALUES
