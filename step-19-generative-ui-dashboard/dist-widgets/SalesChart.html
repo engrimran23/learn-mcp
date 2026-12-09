@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;font-size:14px;color:#111;background:#fff;padding:12px}
+@media(prefers-color-scheme:dark){body{background:#1a1a1a;color:#eee}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script>var React = window.React;
+var ReactDOM = window.ReactDOM;
+var jsxRuntime = { jsx: React.createElement, jsxs: React.createElement, Fragment: React.Fragment };
+"use strict";var __Widget=(()=>{var d=(t=>typeof require<"u"?require:typeof Proxy<"u"?new Proxy(t,{get:(r,n)=>(typeof require<"u"?require:r)[n]}):t)(function(t){if(typeof require<"u")return require.apply(this,arguments);throw Error('Dynamic require of "'+t+'" is not supported')});var o=d("react-dom/client");function u({group_by:t,rows:r}){let n=Math.max(...r.map(e=>Number(e.revenue))),i=e=>e.period??e.product??e.customer??"";return React.createElement("div",null,React.createElement("h3",{style:{marginBottom:10,fontSize:15}},"Sales by ",t," (",r.length," entries)"),React.createElement("div",{style:{display:"flex",flexDirection:"column",gap:6}},r.map((e,s)=>{let a=n>0?Number(e.revenue)/n*100:0;return React.createElement("div",{key:s,style:{display:"flex",alignItems:"center",gap:8}},React.createElement("span",{style:{width:110,fontSize:12,flexShrink:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},i(e)),React.createElement("div",{style:{flex:1,background:"#f0f0f0",borderRadius:4,height:18}},React.createElement("div",{style:{width:`${a}%`,height:"100%",background:"#2563eb",borderRadius:4,minWidth:2}})),React.createElement("span",{style:{width:80,textAlign:"right",fontSize:12,fontVariantNumeric:"tabular-nums"}},Number(e.revenue).toLocaleString()))})))}var l=window.__MCP_DATA__??{group_by:"month",rows:[]};(0,o.createRoot)(document.getElementById("root")).render(React.createElement(u,{...l}));})();
+</script>
+</body>
+</html>

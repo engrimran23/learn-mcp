@@ -3,7 +3,7 @@ import { writeFileSync, mkdirSync } from "fs";
 
 mkdirSync("dist-widgets", { recursive: true });
 
-const widgets = ["OrdersTable", "SalesChart", "OrderForm"];
+const widgets = ["OrdersTable", "SalesChart", "OrderForm", "KpiCard"];
 const outputs = {};
 
 for (const name of widgets) {
