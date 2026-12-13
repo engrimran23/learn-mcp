@@ -1,0 +1,6 @@
+name,sku,unit,unit_cost,reorder_level,supplier_name
+Product Name 1,SKU-001,unit,1000,10,Supplier A
+Product Name 2,SKU-002,box,500,20,Supplier A
+Product Name 3,SKU-003,pair,750,15,Supplier B
+Product Name 4,SKU-004,kg,200,50,Supplier B
+Product Name 5,SKU-005,piece,1500,5,Supplier C

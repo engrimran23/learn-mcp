@@ -21,6 +21,7 @@ import { TenantContext, userObjectName } from "./tenant.js";
 export { UserState } from "./user-state.js";
 export { CompanyUsage } from "./company-usage.js";
 import { inventoryDashboardHtml, stockTableHtml, poCardHtml } from "./widgets.js";
+import { landingPage } from "./landing.js";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -610,6 +611,80 @@ export default {
       const tenantCtx = await resolveTenant(request, env);
       if (!tenantCtx) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "Content-Type": "application/json", "WWW-Authenticate": `Bearer realm="${baseUrl}"`, "Link": `<${baseUrl}/.well-known/oauth-authorization-server>; rel="oauth-authorization-server"`, "Access-Control-Allow-Origin": "*" } });
       return createMcpHandler(() => buildMcpServer(env, tenantCtx))(request, env, ctx);
+    }
+
+    if (url.pathname === "/" && request.method === "GET") {
+      return new Response(landingPage(baseUrl), { headers: { "Content-Type": "text/html" } });
+    }
+
+    // ── Bulk product import API ───────────────────────────────────────────────
+    if (url.pathname === "/api/products/import" && request.method === "POST") {
+      try {
+        const tenantCtx = await resolveTenant(request, env);
+        if (!tenantCtx) return Response.json({ error: "unauthorized" }, { status: 401 });
+        const connStr = env.HYPERDRIVE?.connectionString ?? env.NEON_URL;
+        const sql = postgres(connStr, { max: 1, fetch_types: false });
+        let products: any[] = [];
+        try { products = await request.json() as any[]; } catch { return Response.json({ error: "invalid JSON" }, { status: 400 }); }
+        if (!Array.isArray(products) || products.length === 0) return Response.json({ error: "products array required" }, { status: 400 });
+
+        // Use neon() directly — avoids Hyperdrive PgBouncer pooling issues with bulk DML
+        const { neon: neonDirect } = await import("@neondatabase/serverless" as any);
+        const neonUrl = env.NEON_URL.replace(/^﻿/, "").trim(); // strip BOM if present
+        const db = neonDirect(neonUrl);
+
+        // Add image_url column if not exists
+        try { await db`ALTER TABLE inv_products ADD COLUMN IF NOT EXISTS image_url TEXT`; } catch { /* already exists */ }
+
+        const inserted: string[] = [];
+        const updated: string[] = [];
+        const errors: string[] = [];
+
+        for (const p of products) {
+          try {
+            const name         = String(p.name ?? "").trim();
+            const sku          = String(p.sku  ?? "").trim().toUpperCase();
+            if (!name || !sku) { errors.push(`Skipped: missing name or SKU`); continue; }
+            const unit         = String(p.unit ?? "unit").trim();
+            const unit_cost    = parseFloat(p.unit_cost ?? p.price ?? 0);
+            const reorder      = parseInt(p.reorder_level ?? p.reorder ?? 5);
+            const image_url    = p.image_url ?? null;
+            const supplierName = String(p.supplier_name ?? p.supplier ?? "").trim();
+            const orgId        = tenantCtx.orgId;
+
+            // Find or create supplier
+            let supplier_id: number | null = null;
+            if (supplierName) {
+              const [existingSup] = await db`SELECT id FROM inv_suppliers WHERE org_id = ${orgId} AND name = ${supplierName} LIMIT 1`;
+              if (existingSup) {
+                supplier_id = existingSup.id;
+              } else {
+                const [newSup] = await db`INSERT INTO inv_suppliers (org_id, name, email, terms) VALUES (${orgId}, ${supplierName}, '', 'Net 30') RETURNING id`;
+                supplier_id = newSup.id;
+              }
+            }
+
+            // Upsert product
+            const [existing] = await db`SELECT id FROM inv_products WHERE org_id = ${orgId} AND sku = ${sku}`;
+            if (existing) {
+              await db`UPDATE inv_products SET name=${name}, unit=${unit}, unit_cost=${unit_cost}, reorder_level=${reorder}, image_url=${image_url}${supplier_id ? db`, supplier_id=${supplier_id}` : db``} WHERE sku=${sku} AND org_id=${orgId}`;
+              updated.push(sku);
+            } else {
+              await db`INSERT INTO inv_products (org_id, name, sku, unit, unit_cost, reorder_level, supplier_id, image_url) VALUES (${orgId}, ${name}, ${sku}, ${unit}, ${unit_cost}, ${reorder}, ${supplier_id}, ${image_url})`;
+              inserted.push(sku);
+            }
+          } catch (e: any) {
+            errors.push(`${p.sku ?? "?"}: ${e.message}`);
+          }
+        }
+
+        const results = { inserted: inserted.length, updated: updated.length, errors };
+
+        await sql.end();
+        return Response.json({ ok: true, ...results }, { headers: { "Access-Control-Allow-Origin": "*" } });
+      } catch (e: any) {
+        return Response.json({ error: e.message ?? "Import failed" }, { status: 500, headers: { "Access-Control-Allow-Origin": "*" } });
+      }
     }
 
     return new Response("Not found", { status: 404 });
