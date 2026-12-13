@@ -22,6 +22,8 @@ export { UserState } from "./user-state.js";
 export { CompanyUsage } from "./company-usage.js";
 import { inventoryDashboardHtml, stockTableHtml, poCardHtml } from "./widgets.js";
 import { landingPage } from "./landing.js";
+import { importPage } from "./import-page.js";
+import { mapColumns, applyMapping, STANDARD_FIELDS, FIELD_LABELS } from "./column-mapper.js";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -504,6 +506,70 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     }
   );
 
+  // ── import_products MCP tool ─────────────────────────────────────────────
+  server.registerTool("import_products", {
+      description: "Bulk import products from CSV text. The user pastes their product data as CSV. Automatically detects column names — works with any column headers. Required: a column for product name and a column for SKU/code. Returns how many were added or updated.",
+      inputSchema: z.object({
+        csv_text: z.string().min(10).describe("Raw CSV text with headers in the first row. Any column names work — name, sku, price, supplier, etc."),
+      }),
+    }, async ({ csv_text }) => {
+      const lines = csv_text.trim().replace(/^﻿/, "").split(/\r?\n/).filter((l: string) => l.trim());
+      if (lines.length < 2) return { content: [{ type: "text" as const, text: "CSV must have at least a header row and one data row." }] };
+
+      const headers = lines[0].split(/,|;|\t/).map((h: string) => h.trim().replace(/^"|"$/g, ""));
+      const rows: Record<string, string>[] = [];
+      for (let i = 1; i < lines.length; i++) {
+        const vals = lines[i].split(/,|;|\t/).map((v: string) => v.trim().replace(/^"|"$/g, ""));
+        const row: Record<string, string> = {};
+        headers.forEach((h: string, idx: number) => { row[h] = vals[idx] ?? ""; });
+        rows.push(row);
+      }
+
+      const mapping = mapColumns(headers);
+      if (!mapping.name && !mapping.sku) {
+        return { content: [{ type: "text" as const, text: `Could not detect product name or SKU columns. Your headers: ${headers.join(", ")}. Please rename them to include words like "name", "product", "sku", "code".` }] };
+      }
+
+      const { neon: neonDirect } = await import("@neondatabase/serverless" as any);
+      const neonUrl = env.NEON_URL.replace(/^﻿/, "").trim();
+      const db = neonDirect(neonUrl);
+
+      try { await db`ALTER TABLE inv_products ADD COLUMN IF NOT EXISTS image_url TEXT`; } catch { /* already exists */ }
+
+      let inserted = 0, updated = 0;
+      const errors: string[] = [];
+
+      for (const row of rows) {
+        try {
+          const p = applyMapping(row, mapping);
+          const name = String(p.name ?? "").trim();
+          const sku  = String(p.sku  ?? "").trim().toUpperCase();
+          if (!name || !sku) continue;
+
+          let supplier_id: number | null = null;
+          if (p.supplier_name) {
+            const [es] = await db`SELECT id FROM inv_suppliers WHERE org_id = ${ctx.orgId} AND name = ${p.supplier_name} LIMIT 1`;
+            if (es) { supplier_id = es.id; }
+            else { const [ns] = await db`INSERT INTO inv_suppliers (org_id, name, email, terms) VALUES (${ctx.orgId}, ${p.supplier_name}, '', 'Net 30') RETURNING id`; supplier_id = ns.id; }
+          }
+
+          const [existing] = await db`SELECT id FROM inv_products WHERE org_id = ${ctx.orgId} AND sku = ${sku}`;
+          if (existing) {
+            await db`UPDATE inv_products SET name=${name}, unit=${p.unit}, unit_cost=${p.unit_cost}, reorder_level=${p.reorder_level}${supplier_id ? db`, supplier_id=${supplier_id}` : db``} WHERE sku=${sku} AND org_id=${ctx.orgId}`;
+            updated++;
+          } else {
+            await db`INSERT INTO inv_products (org_id, name, sku, unit, unit_cost, reorder_level, supplier_id) VALUES (${ctx.orgId}, ${name}, ${sku}, ${p.unit}, ${p.unit_cost}, ${p.reorder_level}, ${supplier_id})`;
+            inserted++;
+          }
+        } catch (e: any) { errors.push(e.message); }
+      }
+
+      const detectedCols = Object.entries(mapping).filter(([,v]) => v).map(([k,v]) => `${k} ← "${v}"`).join(", ");
+      const summary = `Imported ${rows.length} rows: ${inserted} new products added, ${updated} updated.${errors.length ? ` ${errors.length} errors.` : ""}\nColumn mapping detected: ${detectedCols}`;
+      return { content: [{ type: "text" as const, text: summary }], structuredContent: { inserted, updated, errors } };
+    }
+  );
+
   return server;
 }
 
@@ -615,6 +681,72 @@ export default {
 
     if (url.pathname === "/" && request.method === "GET") {
       return new Response(landingPage(baseUrl), { headers: { "Content-Type": "text/html" } });
+    }
+
+    if (url.pathname === "/import" && request.method === "GET") {
+      return new Response(importPage(baseUrl), { headers: { "Content-Type": "text/html" } });
+    }
+
+    // ── Detect columns from uploaded file ────────────────────────────────────
+    if (url.pathname === "/api/products/detect-columns" && request.method === "POST") {
+      try {
+        const form = await request.formData();
+        const file = form.get("file") as File | null;
+        if (!file) return Response.json({ error: "No file uploaded" }, { status: 400 });
+
+        const { neon: neonDirect } = await import("@neondatabase/serverless" as any);
+        const XLSX = await import("xlsx" as any);
+
+        const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+        const buffer = await file.arrayBuffer();
+        let rows: Record<string, string>[] = [];
+
+        if (ext === "csv") {
+          const text = new TextDecoder().decode(buffer).replace(/^﻿/, "");
+          const lines = text.split(/\r?\n/).filter(l => l.trim());
+          if (lines.length < 2) return Response.json({ error: "CSV must have at least 2 rows (header + data)" }, { status: 400 });
+          const headers = lines[0].split(/,|;|\t/).map(h => h.trim().replace(/^"|"$/g, ""));
+          for (let i = 1; i < Math.min(lines.length, 50); i++) {
+            const vals = lines[i].split(/,|;|\t/).map(v => v.trim().replace(/^"|"$/g, ""));
+            const row: Record<string, string> = {};
+            headers.forEach((h, idx) => { row[h] = vals[idx] ?? ""; });
+            rows.push(row);
+          }
+        } else if (ext === "xlsx" || ext === "xls") {
+          const wb = XLSX.read(new Uint8Array(buffer), { type: "array" });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          rows = XLSX.utils.sheet_to_json(ws, { defval: "" }).slice(0, 50);
+        } else if (ext === "docx") {
+          const mammoth = await import("mammoth" as any);
+          const result = await mammoth.extractRawText({ buffer: Buffer.from(buffer) });
+          const lines = result.value.split("\n").filter((l: string) => l.trim());
+          const headerIdx = lines.findIndex((l: string) => /name|sku|price|cost|unit|item|code/i.test(l));
+          if (headerIdx === -1) return Response.json({ error: "No table header found in Word document" }, { status: 400 });
+          const headers = lines[headerIdx].split(/\t|\s{2,}/).map((h: string) => h.trim()).filter(Boolean);
+          for (let i = headerIdx + 1; i < Math.min(lines.length, 50); i++) {
+            const vals = lines[i].split(/\t|\s{2,}/).map((v: string) => v.trim());
+            const row: Record<string, string> = {};
+            headers.forEach((h: string, idx: number) => { row[h] = vals[idx] ?? ""; });
+            rows.push(row);
+          }
+        } else {
+          return Response.json({ error: "Unsupported file format. Use CSV, Excel, or Word." }, { status: 400 });
+        }
+
+        if (rows.length === 0) return Response.json({ error: "No data rows found in file" }, { status: 400 });
+        const headers = Object.keys(rows[0]);
+        const mapping = mapColumns(headers);
+
+        return Response.json({
+          headers,
+          mapping,
+          preview: rows.slice(0, 3),
+          rows,  // all rows sent back for client-side import
+          total:  rows.length,
+        }, { headers: { "Access-Control-Allow-Origin": "*" } });
+      } catch (e: any) {
+        return Response.json({ error: e.message ?? "Failed to parse file" }, { status: 500 });
+      }
     }
 
     // ── Bulk product import API ───────────────────────────────────────────────
