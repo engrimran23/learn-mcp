@@ -66,7 +66,7 @@ h2{color:#333}.err{color:red}</style></head>
   <input type="password" name="password" placeholder="Password" required />
   <button type="submit">Sign In</button>
 </form>
-<p>No account? <a href="/auth/signup?${qs}">Create one</a></p>
+<p>No account? <a href="/auth/signup?${qs}">Create one</a> &nbsp;·&nbsp; <a href="/auth/reset-password">Forgot password?</a></p>
 </body></html>`;
 }
 

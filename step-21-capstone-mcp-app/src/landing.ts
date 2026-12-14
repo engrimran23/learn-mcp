@@ -110,7 +110,9 @@ export function landingPage(baseUrl: string): string {
     <a href="#features">Features</a>
     <a href="#pricing">Pricing</a>
     <a href="#how-to-pay">How to Pay</a>
-    <a href="${baseUrl}/auth/signup" class="btn btn-primary">Get Started Free</a>
+    <a href="${baseUrl}/import">Import Products</a>
+    <a href="${baseUrl}/auth/authorize" class="btn btn-outline">Sign In</a>
+    <a href="${baseUrl}/auth/signup" class="btn btn-primary">Sign Up Free</a>
   </div>
 </nav>
 
@@ -271,28 +273,43 @@ export function landingPage(baseUrl: string): string {
         <div class="step-num">1</div>
         <div class="step-text">
           <h4>Choose your plan and send payment</h4>
-          <p>Send payment via Easypaisa or JazzCash to the number below. Include your business name in the message.</p>
+          <p>Send payment via Easypaisa to the number below. Include your <strong>business name</strong> in the payment message.</p>
         </div>
       </div>
       <div class="step">
         <div class="step-num">2</div>
         <div class="step-text">
-          <h4>Send payment screenshot on WhatsApp</h4>
-          <p>WhatsApp us your payment screenshot and we will activate your account within 1 hour.</p>
+          <h4>WhatsApp us your payment screenshot</h4>
+          <p>Send the screenshot on WhatsApp and we will activate your account within 1 hour.</p>
         </div>
       </div>
       <div class="step">
         <div class="step-num">3</div>
         <div class="step-text">
-          <h4>Sign up and connect to Claude</h4>
-          <p>Create your account at the signup page, connect to Claude Desktop, and start managing your inventory.</p>
+          <h4>Create your account</h4>
+          <p>Sign up at the link we send you. Use your business email and choose a password. Your company data is fully private — no other business can see it.</p>
         </div>
       </div>
       <div class="step">
         <div class="step-num">4</div>
         <div class="step-text">
+          <h4>Connect to Claude Desktop</h4>
+          <p>Open Claude Desktop → <strong>Settings → Integrations → Add integration</strong> → paste the server URL we give you → sign in with your email and password.</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num">5</div>
+        <div class="step-text">
+          <h4>Connect to ChatGPT (optional)</h4>
+          <p>Open ChatGPT → <strong>Settings → Connected apps → Add custom app</strong> → paste the same server URL → sign in.<br>
+          <strong>Important:</strong> In the <em>Name</em> field, type your own business name (e.g. "Rahman Stationery"). Every customer uses their own business name so there is no conflict.</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num">6</div>
+        <div class="step-text">
           <h4>We import your products for free</h4>
-          <p>Send us your product list in Excel or WhatsApp — we will import all your items into the system at no extra charge.</p>
+          <p>Send us your product list in Excel, CSV or WhatsApp — we import all your items at no extra charge. You can start asking questions immediately after.</p>
         </div>
       </div>
     </div>
@@ -312,7 +329,8 @@ export function landingPage(baseUrl: string): string {
   <p>© 2026 Stockroom · AI-Native Inventory Management · Built on Cloudflare Workers</p>
   <p style="margin-top:4px">
     <a href="${baseUrl}/auth/signup" style="color:#2563eb">Sign Up</a> ·
-    <a href="${baseUrl}/auth/authorize" style="color:#2563eb">Login</a>
+    <a href="${baseUrl}/auth/authorize" style="color:#2563eb">Login</a> ·
+    <a href="${baseUrl}/import" style="color:#2563eb">Import Products</a>
   </p>
 </footer>
 

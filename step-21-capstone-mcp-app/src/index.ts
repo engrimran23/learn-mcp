@@ -607,6 +607,36 @@ export default {
       return new Response(loginPage(baseUrl, Object.fromEntries(url.searchParams)), { headers: { "Content-Type": "text/html" } });
     }
 
+    if (url.pathname === "/auth/reset-password" && request.method === "GET") {
+      return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Reset Password</title>
+<style>body{font-family:sans-serif;max-width:400px;margin:80px auto;padding:20px}input{width:100%;padding:8px;margin:8px 0;box-sizing:border-box}button{width:100%;padding:10px;background:#0070f3;color:white;border:none;cursor:pointer;border-radius:4px}h2{color:#333}.err{color:red}.ok{color:green}</style>
+</head><body>
+<h2>Reset Password</h2>
+<form method="POST" action="/auth/reset-password">
+  <input type="email" name="email" placeholder="Your email" required />
+  <input type="password" name="new_password" placeholder="New password (min 8 chars)" minlength="8" required />
+  <input type="password" name="confirm_password" placeholder="Confirm new password" minlength="8" required />
+  <button type="submit">Reset Password</button>
+</form>
+<p style="margin-top:16px;font-size:14px;color:#6b7280"><a href="/auth/authorize">&#x2190; Back to sign in</a></p>
+</body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
+
+    if (url.pathname === "/auth/reset-password" && request.method === "POST") {
+      const form = await request.formData();
+      const email = (form.get("email") as string ?? "").trim().toLowerCase();
+      const newPassword = form.get("new_password") as string;
+      const confirmPassword = form.get("confirm_password") as string;
+      const fail = (msg: string) => new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Reset Password</title><style>body{font-family:sans-serif;max-width:400px;margin:80px auto;padding:20px}a{color:#0070f3}.err{color:red}</style></head><body><p class="err">${msg}</p><a href="/auth/reset-password">&#x2190; Try again</a></body></html>`, { status: 400, headers: { "Content-Type": "text/html; charset=utf-8" } });
+      if (newPassword !== confirmPassword) return fail("Passwords do not match.");
+      if (newPassword.length < 8) return fail("Password must be at least 8 characters.");
+      const user = await getUserByEmail(env.DB, email);
+      if (!user) return fail("No account found with that email.");
+      const newHash = await hashPassword(newPassword);
+      await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(newHash, user.id).run();
+      return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Password Reset</title><style>body{font-family:sans-serif;max-width:400px;margin:80px auto;padding:20px;text-align:center}a{color:#0070f3}</style></head><body><h2>&#x2705; Password reset</h2><p>Your password has been updated. <a href="/auth/authorize">Sign in</a></p></body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
+
     if (url.pathname === "/auth/authorize" && request.method === "GET") return new Response(loginPage(baseUrl, Object.fromEntries(url.searchParams)), { headers: { "Content-Type": "text/html" } });
     if (url.pathname === "/auth/authorize" && request.method === "POST") {
       const form = await request.formData();
@@ -616,15 +646,66 @@ export default {
       const state = url.searchParams.get("state") ?? "";
       const clientId = url.searchParams.get("client_id") ?? "";
       const codeChallenge = url.searchParams.get("code_challenge") ?? undefined;
-      // Validate redirect_uri against registered client
+      // Ensure client record exists — auto-register on first use so the record persists in D1
       if (clientId) {
         const client = await getClient(env.DB, clientId);
-        if (!client || (client.redirect_uris.length > 0 && !client.redirect_uris.includes(redirectUri))) {
-          return new Response("Invalid redirect_uri for this client.", { status: 400 });
+        if (!client) {
+          // Auto-register: store the client with the redirect_uri it presented
+          await createClient(env.DB, clientId, generateToken(), redirectUri ? [redirectUri] : [], "MCP Client");
+        } else if (client.redirect_uris.length > 0 && redirectUri) {
+          try {
+            const reqOrigin = new URL(redirectUri).origin;
+            const allowed = client.redirect_uris.some(uri => { try { return new URL(uri).origin === reqOrigin; } catch { return false; } });
+            if (!allowed) return new Response("Invalid redirect_uri for this client.", { status: 400 });
+          } catch { return new Response("Malformed redirect_uri.", { status: 400 }); }
         }
       }
       const user = await getUserByEmail(env.DB, email);
       if (!user || user.role === "removed" || !(await verifyPassword(password, user.password_hash))) return new Response("Invalid email or password.", { status: 401 });
+      if (!redirectUri) {
+        return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Signed In</title>
+<style>
+  body{font-family:sans-serif;max-width:560px;margin:60px auto;padding:24px;color:#111}
+  h2{text-align:center;margin-bottom:4px}
+  .sub{text-align:center;color:#6b7280;margin-bottom:32px}
+  .card{border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:16px}
+  .card-title{font-weight:700;font-size:16px;margin-bottom:4px;display:flex;align-items:center;gap:8px}
+  .card p{color:#6b7280;font-size:14px;margin:4px 0 10px}
+  code{display:block;background:#f3f4f6;padding:8px 12px;border-radius:6px;font-size:13px;word-break:break-all}
+  ol{color:#6b7280;font-size:14px;padding-left:20px;margin:8px 0 0}
+  ol li{margin-bottom:4px}
+  .back{text-align:center;margin-top:24px;font-size:14px}
+  a{color:#2563eb}
+</style>
+</head><body>
+<h2>&#x2705; Signed in successfully</h2>
+<p class="sub">Welcome, <strong>${user.email}</strong>. Connect your AI client below.</p>
+
+<div class="card">
+  <div class="card-title">&#x1F916; Claude Desktop</div>
+  <p>Go to <strong>Settings &#x2192; Integrations &#x2192; Add integration</strong> and enter:</p>
+  <code>${baseUrl}/mcp</code>
+  <ol>
+    <li>Claude will redirect you to sign in</li>
+    <li>Enter your email and password</li>
+    <li>Start chatting &#x2014; say &#x201C;Show inventory dashboard&#x201D;</li>
+  </ol>
+</div>
+
+<div class="card">
+  <div class="card-title">&#x1F4AC; ChatGPT</div>
+  <p>Go to <strong>Settings &#x2192; Connected apps &#x2192; Add custom app</strong> and enter:</p>
+  <code>${baseUrl}/mcp</code>
+  <ol>
+    <li>ChatGPT will open the sign-in page</li>
+    <li>Enter your email and password</li>
+    <li>Start chatting &#x2014; say &#x201C;Show inventory dashboard&#x201D;</li>
+  </ol>
+</div>
+
+<div class="back"><a href="/">&#x2190; Back to home</a></div>
+</body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
       const code = generateToken();
       await createAuthCode(env.DB, code, user.id, user.tenant_id, redirectUri, codeChallenge);
       const redirect = new URL(redirectUri);
@@ -653,8 +734,9 @@ export default {
         if (computedChallenge !== result.codeChallenge) return Response.json({ error: "invalid_grant", error_description: "PKCE verification failed" }, { status: 400 });
       }
       const tokenId = generateToken();
-      await createToken(env.DB, { id: tokenId, user_id: result.userId, tenant_id: result.tenantId, expires_at: Date.now() + 86400000 });
-      return Response.json({ access_token: tokenId, token_type: "Bearer", expires_in: 86400 });
+      const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+      await createToken(env.DB, { id: tokenId, user_id: result.userId, tenant_id: result.tenantId, expires_at: Date.now() + THIRTY_DAYS });
+      return Response.json({ access_token: tokenId, token_type: "Bearer", expires_in: 30 * 24 * 60 * 60 });
     }
 
     if (url.pathname === "/ui/inventory-dashboard") {
