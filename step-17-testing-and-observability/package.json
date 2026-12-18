@@ -6,7 +6,10 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "wrangler types && tsc",
-    "test": "vitest run"
+    "test": "vitest run test/security.test.ts",
+    "test:integration": "vitest run test/cross-tenant.test.ts",
+    "test:all": "vitest run",
+    "evals": "node evals/run-evals.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
@@ -17,6 +20,7 @@
     "postgres": "^4.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "vite": "^8.4.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
