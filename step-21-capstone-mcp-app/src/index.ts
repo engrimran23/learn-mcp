@@ -258,6 +258,72 @@ function buildMcpServer(env: Env, ctx: TenantContext): McpServer {
     }
   );
 
+  // ── Products (Core: create & manage) ─────────────────────────────────────
+
+  server.registerTool("create_product", {
+      description: "Create a new product in inventory. Use when the user wants to add a new item, SKU or product that does not exist yet. After creation, use add_stock_movement to set the opening stock quantity.",
+      inputSchema: z.object({
+        name: z.string().min(1).max(200).describe("Product name"),
+        sku: z.string().min(1).max(50).describe("Unique SKU or product code"),
+        unit: z.string().max(50).default("unit").describe("Unit of measure e.g. unit, box, kg, ream"),
+        unit_cost: z.number().min(0).default(0).describe("Cost price per unit in PKR"),
+        reorder_level: z.number().int().min(0).default(5).describe("Minimum stock level before reorder alert"),
+        supplier_id: z.number().int().positive().optional().describe("Supplier ID from list_suppliers"),
+        opening_stock: z.number().int().min(0).default(0).describe("Opening stock quantity to record immediately"),
+      }),
+    }, async ({ name, sku, unit, unit_cost, reorder_level, supplier_id, opening_stock }) => {
+      await checkRateLimit(userState);
+      const result = await forTenant(sql, ctx.orgId, async (tx) => {
+        const skuUpper = sku.trim().toUpperCase();
+        const [existing] = await tx`SELECT id FROM inv_products WHERE org_id = ${ctx.orgId} AND sku = ${skuUpper}`;
+        if (existing) throw new Error(`SKU ${skuUpper} already exists. Use add_stock_movement to update its quantity.`);
+        if (supplier_id) {
+          const [sup] = await tx`SELECT id FROM inv_suppliers WHERE id = ${supplier_id} AND org_id = ${ctx.orgId}`;
+          if (!sup) throw new Error("Supplier not found.");
+        }
+        const [product] = await tx`INSERT INTO inv_products (org_id, name, sku, unit, unit_cost, reorder_level, supplier_id) VALUES (${ctx.orgId}, ${name.trim()}, ${skuUpper}, ${unit}, ${unit_cost}, ${reorder_level}, ${supplier_id ?? null}) RETURNING id`;
+        if (opening_stock > 0) {
+          await tx`INSERT INTO inv_stock_movements (org_id, product_id, quantity, movement_type, reference) VALUES (${ctx.orgId}, ${product.id}, ${opening_stock}, 'receive', 'opening-stock')`;
+        }
+        return { id: product.id, name: name.trim(), sku: skuUpper, unit, unit_cost, reorder_level, opening_stock };
+      });
+      auditLog(ctx, "create_product", "ok", `sku=${result.sku}`);
+      return {
+        content: [{ type: "text" as const, text: `Product created: ${result.name} (${result.sku}) — ${result.opening_stock} ${result.unit}s in stock at PKR ${result.unit_cost.toLocaleString()} each. Total value: PKR ${(result.opening_stock * result.unit_cost).toLocaleString()}.` }],
+        structuredContent: result,
+      };
+    }
+  );
+
+  server.registerTool("update_product", {
+      description: "Update an existing product's details such as name, unit cost, reorder level or supplier. Use when price changes or product details need correction.",
+      inputSchema: z.object({
+        product_id: z.number().int().positive().describe("Product ID from get_stock_levels"),
+        name: z.string().min(1).max(200).optional(),
+        unit_cost: z.number().min(0).optional().describe("New cost price per unit in PKR"),
+        reorder_level: z.number().int().min(0).optional(),
+        unit: z.string().max(50).optional(),
+        supplier_id: z.number().int().positive().optional(),
+      }),
+    }, async ({ product_id, name, unit_cost, reorder_level, unit, supplier_id }) => {
+      await checkRateLimit(userState);
+      const result = await forTenant(sql, ctx.orgId, async (tx) => {
+        const [product] = await tx`SELECT id, name, sku FROM inv_products WHERE id = ${product_id} AND org_id = ${ctx.orgId}`;
+        if (!product) throw new Error("Product not found.");
+        await tx`UPDATE inv_products SET
+          name        = COALESCE(${name ?? null}, name),
+          unit_cost   = COALESCE(${unit_cost ?? null}, unit_cost),
+          reorder_level = COALESCE(${reorder_level ?? null}, reorder_level),
+          unit        = COALESCE(${unit ?? null}, unit),
+          supplier_id = COALESCE(${supplier_id ?? null}, supplier_id)
+          WHERE id = ${product_id} AND org_id = ${ctx.orgId}`;
+        return { id: product_id, sku: product.sku, updated: { name, unit_cost, reorder_level, unit, supplier_id } };
+      });
+      auditLog(ctx, "update_product", "ok", `product_id=${product_id}`);
+      return { content: [{ type: "text" as const, text: `Product ${result.sku} updated successfully.` }], structuredContent: result };
+    }
+  );
+
   // ── Suppliers (Core: business data) ───────────────────────────────────────
 
   server.registerTool("list_suppliers", {
